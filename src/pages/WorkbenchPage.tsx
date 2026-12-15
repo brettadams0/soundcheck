@@ -1,0 +1,1570 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  CopyCheck,
+  Download,
+  FolderPlus,
+  GitCompare,
+  ImagePlus,
+  ListPlus,
+  Pin,
+  Play,
+  Plus,
+  Shuffle,
+  Sliders,
+  Sparkles,
+  Trash2,
+  Upload,
+  Wand2,
+} from 'lucide-react';
+import { useSoundcheck } from '../store/SoundcheckContext';
+import type { SmartRuleCondition } from '../types/domain';
+import {
+  auditArtistsAndAlbums,
+  buildSonicBridge,
+  detectPlaylistDuplicates,
+  detectTrackDuplicates,
+  diffPlaylists,
+  evaluateSmartRules,
+  exportPlaylistAsCsv,
+  exportPlaylistAsMarkdown,
+  findOrphanedLikes,
+  findStaleLikedTracks,
+  findUnavailableItems,
+  parseReimportUris,
+  recommendPerfectFitMusic,
+  splitPlaylistBuckets,
+  trueShuffleWithArtistSpread,
+} from '../engines/managementEngine';
+import { SleeveArt } from '../components/SleeveArt';
+import { downloadTextFile, formatDurationMs, formatRelativeDays } from '../utils/format';
+
+type WorkbenchTab = 'curator' | 'cleanup' | 'recommend' | 'smart' | 'ops' | 'bridge';
+
+export const WorkbenchPage: React.FC = () => {
+  const {
+    library,
+    streams,
+    analytics,
+    uxMode,
+    setUxMode,
+    folders,
+    pinnedPlaylistIds,
+    createFolder,
+    togglePinPlaylist,
+    requestMutation,
+    openEntity,
+    startAudition,
+    pushToast,
+  } = useSoundcheck();
+
+  const [tab, setTab] = useState<WorkbenchTab>('curator');
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>(
+    () => library.playlists[0]?.id ?? '',
+  );
+  const [activeFolderFilter, setActiveFolderFilter] = useState<string>('all');
+  const [newFolderName, setNewFolderName] = useState('');
+  const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [sortBy, setSortBy] = useState<'custom' | 'title' | 'artist' | 'year' | 'duration'>('custom');
+  const [reimportText, setReimportText] = useState('');
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+
+  // Cleanup state
+  const [staleMonths, setStaleMonths] = useState(12);
+  const [dedupeScope, setDedupeScope] = useState<'liked' | 'playlist'>('playlist');
+
+  // Smart Rule Builder state
+  const [combinator, setCombinator] = useState<'AND' | 'OR'>('AND');
+  const [conditions, setConditions] = useState<SmartRuleCondition[]>([
+    { id: 'r1', field: 'genre', operator: 'contains', value: 'indie' },
+    { id: 'r2', field: 'releaseYear', operator: 'gt', value: '2015' },
+  ]);
+  const [smartName, setSmartName] = useState('Soundcheck Smart Mix');
+
+  // Merge / Split / Diff state
+  const [comparePlaylistId, setComparePlaylistId] = useState<string>(
+    () => library.playlists[1]?.id ?? library.playlists[0]?.id ?? '',
+  );
+  const [splitMode, setSplitMode] = useState<'genre' | 'decade' | 'contentType'>('genre');
+
+  // Sonic Bridge state
+  const availableTracks = useMemo(
+    () => library.likedTracks.filter((t) => t.isAvailable && !t.id.includes('dup')),
+    [library.likedTracks],
+  );
+  const [bridgeStartId, setBridgeStartId] = useState<string>(() => availableTracks[0]?.id ?? '');
+  const [bridgeEndId, setBridgeEndId] = useState<string>(
+    () => availableTracks[Math.min(40, availableTracks.length - 1)]?.id ?? '',
+  );
+  const [bridgeSteps, setBridgeSteps] = useState(8);
+
+  const selectedPlaylist = useMemo(
+    () => library.playlists.find((p) => p.id === selectedPlaylistId) ?? library.playlists[0] ?? null,
+    [library.playlists, selectedPlaylistId],
+  );
+  const comparePlaylist = useMemo(
+    () => library.playlists.find((p) => p.id === comparePlaylistId) ?? library.playlists[1] ?? null,
+    [library.playlists, comparePlaylistId],
+  );
+
+  const visiblePlaylists = useMemo(() => {
+    const base =
+      activeFolderFilter === 'all'
+        ? library.playlists
+        : activeFolderFilter === 'pinned'
+          ? library.playlists.filter((p) => pinnedPlaylistIds.includes(p.id))
+          : library.playlists.filter((p) =>
+              folders.find((f) => f.id === activeFolderFilter)?.playlistIds.includes(p.id),
+            );
+    return [...base].sort((a, b) => {
+      const pa = pinnedPlaylistIds.includes(a.id) ? 0 : 1;
+      const pb = pinnedPlaylistIds.includes(b.id) ? 0 : 1;
+      return pa - pb;
+    });
+  }, [activeFolderFilter, folders, library.playlists, pinnedPlaylistIds]);
+
+  const sortedItems = useMemo(() => {
+    if (!selectedPlaylist) return [];
+    const items = [...selectedPlaylist.items];
+    if (sortBy === 'title') {
+      items.sort((a, b) => (a.track?.name ?? a.episode?.name ?? '').localeCompare(b.track?.name ?? b.episode?.name ?? ''));
+    } else if (sortBy === 'artist') {
+      items.sort((a, b) =>
+        (a.track?.artistNames[0] ?? a.episode?.showName ?? '').localeCompare(
+          b.track?.artistNames[0] ?? b.episode?.showName ?? '',
+        ),
+      );
+    } else if (sortBy === 'year') {
+      items.sort((a, b) => (b.track?.releaseYear ?? 2026) - (a.track?.releaseYear ?? 2026));
+    } else if (sortBy === 'duration') {
+      items.sort(
+        (a, b) =>
+          (a.track?.durationMs ?? a.episode?.durationMs ?? 0) -
+          (b.track?.durationMs ?? b.episode?.durationMs ?? 0),
+      );
+    }
+    return items;
+  }, [selectedPlaylist, sortBy]);
+
+  // Derived analyses
+  const staleLiked = useMemo(
+    () => findStaleLikedTracks(library.likedTracks, streams, staleMonths, 6),
+    [library.likedTracks, streams, staleMonths],
+  );
+  const dupes = useMemo(() => {
+    if (dedupeScope === 'liked') return detectTrackDuplicates(library.likedTracks);
+    return selectedPlaylist ? detectPlaylistDuplicates(selectedPlaylist.items) : [];
+  }, [dedupeScope, library.likedTracks, selectedPlaylist]);
+  const orphanedLikes = useMemo(
+    () => findOrphanedLikes(library.likedTracks, library.playlists),
+    [library.likedTracks, library.playlists],
+  );
+  const unavailable = useMemo(() => findUnavailableItems(library), [library]);
+  const hygiene = useMemo(() => auditArtistsAndAlbums(library, streams), [library, streams]);
+  const perfectFits = useMemo(
+    () => (selectedPlaylist ? recommendPerfectFitMusic(selectedPlaylist, library, streams) : []),
+    [selectedPlaylist, library, streams],
+  );
+
+  const smartMatches = useMemo(
+    () => evaluateSmartRules(library.likedTracks, streams, { combinator, conditions, limit: 40 }),
+    [library.likedTracks, streams, combinator, conditions],
+  );
+
+  const diffResult = useMemo(() => {
+    if (!selectedPlaylist || !comparePlaylist) return null;
+    return diffPlaylists(selectedPlaylist, comparePlaylist);
+  }, [selectedPlaylist, comparePlaylist]);
+
+  const splitBuckets = useMemo(
+    () => (selectedPlaylist ? splitPlaylistBuckets(selectedPlaylist, splitMode) : {}),
+    [selectedPlaylist, splitMode],
+  );
+
+  const bridgePath = useMemo(() => {
+    const start = availableTracks.find((t) => t.id === bridgeStartId) ?? availableTracks[0];
+    const end = availableTracks.find((t) => t.id === bridgeEndId) ?? availableTracks[availableTracks.length - 1];
+    if (!start || !end || start.id === end.id) return [];
+    return buildSonicBridge(start, end, availableTracks, bridgeSteps);
+  }, [availableTracks, bridgeStartId, bridgeEndId, bridgeSteps]);
+
+  // Actions — ALL write ops go through Dry-Run Diff Preview + Restore Snapshot
+  const handleCreatePlaylist = () => {
+    const name = newPlaylistName.trim();
+    if (!name) return;
+    requestMutation(
+      {
+        title: `Create Playlist "${name}"`,
+        summary: 'Add a fresh editable playlist to your Spotify library.',
+        targetName: name,
+        warnings: [],
+        actionType: 'create_playlist',
+        diffs: [{ op: 'add', label: name, detail: 'New empty playlist' }],
+      },
+      async (backend) => {
+        const created = await backend.createPlaylist({ name });
+        setSelectedPlaylistId(created.id);
+        setNewPlaylistName('');
+      },
+    );
+  };
+
+  const handleClonePlaylist = () => {
+    if (!selectedPlaylist) return;
+    const cloneName = `${selectedPlaylist.name} (Soundcheck Copy)`;
+    requestMutation(
+      {
+        title: `Clone "${selectedPlaylist.name}"`,
+        summary: `Create an editable personal copy with all ${selectedPlaylist.items.length} items.`,
+        targetName: cloneName,
+        warnings: [],
+        actionType: 'clone_playlist',
+        diffs: [
+          {
+            op: 'add',
+            label: cloneName,
+            detail: `Copies ${selectedPlaylist.items.length} items from ${selectedPlaylist.name}`,
+          },
+        ],
+      },
+      async (backend) => {
+        const cloned = await backend.clonePlaylist(selectedPlaylist.id, cloneName);
+        setSelectedPlaylistId(cloned.id);
+      },
+    );
+  };
+
+  const handleDeletePlaylist = () => {
+    if (!selectedPlaylist) return;
+    requestMutation(
+      {
+        title: `Delete / Unfollow "${selectedPlaylist.name}"`,
+        summary: `Remove "${selectedPlaylist.name}" (${selectedPlaylist.items.length} items). Full JSON backup snapshot saved in Action History for 1-click restore.`,
+        targetName: selectedPlaylist.name,
+        warnings: ['A complete restore snapshot is saved automatically before deletion.'],
+        actionType: 'delete_playlist',
+        diffs: [
+          {
+            op: 'remove',
+            label: selectedPlaylist.name,
+            detail: `${selectedPlaylist.items.length} items backed up`,
+            uri: selectedPlaylist.uri,
+          },
+        ],
+      },
+      async (backend) => {
+        await backend.deletePlaylist(selectedPlaylist.id);
+      },
+    );
+  };
+
+  const handleTrueShuffle = () => {
+    if (!selectedPlaylist || selectedPlaylist.readOnly) return;
+    const shuffled = trueShuffleWithArtistSpread(selectedPlaylist.items);
+    const uris = shuffled.map((i) => i.uri);
+    requestMutation(
+      {
+        title: `True Fisher-Yates Shuffle ("${selectedPlaylist.name}")`,
+        summary: `Unbiased Fisher-Yates shuffle with Artist Spread across ${uris.length} items.`,
+        targetName: selectedPlaylist.name,
+        warnings: [],
+        actionType: 'shuffle_playlist',
+        diffs: shuffled.slice(0, 15).map((item, idx) => ({
+          op: 'move',
+          label: `#${idx + 1} ${item.track?.name ?? item.episode?.name ?? item.uri}`,
+          detail: item.track?.artistNames[0] ?? item.episode?.showName ?? '',
+        })),
+      },
+      async (backend) => {
+        await backend.replacePlaylistItems(selectedPlaylist.id, uris);
+        setSortBy('custom');
+      },
+    );
+  };
+
+  const handleApplySortedOrder = () => {
+    if (!selectedPlaylist || selectedPlaylist.readOnly || sortBy === 'custom') return;
+    const uris = sortedItems.map((i) => i.uri);
+    requestMutation(
+      {
+        title: `Apply "${sortBy}" Order to "${selectedPlaylist.name}"`,
+        summary: `Persist sorted order of ${uris.length} items to Spotify.`,
+        targetName: selectedPlaylist.name,
+        warnings: [],
+        actionType: 'sort_playlist',
+        diffs: sortedItems.slice(0, 12).map((item, i) => ({
+          op: 'move',
+          label: `#${i + 1} ${item.track?.name ?? item.episode?.name ?? item.uri}`,
+          detail: `Sorted by ${sortBy}`,
+        })),
+      },
+      async (backend) => {
+        await backend.replacePlaylistItems(selectedPlaylist.id, uris);
+        setSortBy('custom');
+      },
+    );
+  };
+
+  const handleMoveItem = (fromIdx: number, toIdx: number) => {
+    if (!selectedPlaylist || selectedPlaylist.readOnly || fromIdx === toIdx) return;
+    if (toIdx < 0 || toIdx >= selectedPlaylist.items.length) return;
+    const item = selectedPlaylist.items[fromIdx];
+    if (!item) return;
+    requestMutation(
+      {
+        title: `Reorder Item in "${selectedPlaylist.name}"`,
+        summary: `Move "${item.track?.name ?? item.episode?.name}" from #${fromIdx + 1} to #${toIdx + 1}.`,
+        targetName: selectedPlaylist.name,
+        warnings: [],
+        actionType: 'reorder_item',
+        diffs: [
+          {
+            op: 'move',
+            label: item.track?.name ?? item.episode?.name ?? item.uri,
+            detail: `Position #${fromIdx + 1} → #${toIdx + 1}`,
+          },
+        ],
+      },
+      async (backend) => {
+        const insertBefore = toIdx > fromIdx ? toIdx + 1 : toIdx;
+        await backend.reorderPlaylistItems(selectedPlaylist.id, fromIdx, insertBefore, 1);
+      },
+    );
+  };
+
+  const handleUploadCover = (file: File | null) => {
+    if (!file || !selectedPlaylist || selectedPlaylist.readOnly) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result ?? '');
+      const base64Body = dataUrl.split(',')[1] ?? dataUrl;
+      const approxKb = Math.round(((base64Body.length * 3) / 4) / 1024);
+      if (approxKb > 256) {
+        pushToast(`Image is ${approxKb} KB — Spotify requires JPEG under 256 KB.`);
+        return;
+      }
+      requestMutation(
+        {
+          title: `Upload Cover for "${selectedPlaylist.name}"`,
+          summary: `Attach ${approxKb} KB cover artwork (validated <256 KB Spotify spec).`,
+          targetName: selectedPlaylist.name,
+          warnings: [],
+          actionType: 'upload_cover',
+          diffs: [{ op: 'update', label: file.name, detail: `${approxKb} KB image` }],
+        },
+        async (backend) => {
+          await backend.uploadPlaylistCover(selectedPlaylist.id, dataUrl);
+        },
+      );
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleReimport = () => {
+    if (!selectedPlaylist || selectedPlaylist.readOnly) return;
+    const uris = parseReimportUris(reimportText);
+    if (uris.length === 0) {
+      pushToast('No Spotify track or episode URIs detected in the pasted text.');
+      return;
+    }
+    requestMutation(
+      {
+        title: `Re-Import ${uris.length} Items into "${selectedPlaylist.name}"`,
+        summary: `Append ${uris.length} parsed URIs from CSV/JSON/text.`,
+        targetName: selectedPlaylist.name,
+        warnings: [],
+        actionType: 'reimport_items',
+        diffs: uris.map((u) => ({ op: 'add', label: u, detail: 'Parsed Spotify URI', uri: u })),
+      },
+      async (backend) => {
+        await backend.addPlaylistItems(selectedPlaylist.id, uris);
+        setReimportText('');
+      },
+    );
+  };
+
+  const selectedHealth = selectedPlaylist
+    ? analytics.playlistHealth.find((h) => h.playlistId === selectedPlaylist.id)
+    : null;
+
+  return (
+    <div className="stack-lg">
+      <header className="page-header">
+        <div>
+          <div className="page-kicker">
+            Unified Library &amp; Playlist Management Studio · {uxMode === 'power' ? 'Power Mode' : 'Guided Mode'}
+          </div>
+          <h1 className="page-title">Music &amp; Playlist Workbench</h1>
+          <p className="page-subtitle">
+            Curate, deduplicate, prune stale cuts, run Fisher-Yates artist-spread shuffles, build smart rules, diff playlists, and bridge tracks — always previewed with Dry-Run Diff + 1-click Undo.
+          </p>
+        </div>
+        <div className="page-actions">
+          <div className="tabs" role="tablist" aria-label="Workbench sections">
+            <button type="button" role="tab" aria-selected={tab === 'curator'} className={`tab-btn ${tab === 'curator' ? 'active' : ''}`} onClick={() => setTab('curator')} data-testid="wb-tab-curator">
+              Visual Curator
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'cleanup'} className={`tab-btn ${tab === 'cleanup' ? 'active' : ''}`} onClick={() => setTab('cleanup')} data-testid="wb-tab-cleanup">
+              Cleanup &amp; Hygiene
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'recommend'} className={`tab-btn ${tab === 'recommend' ? 'active' : ''}`} onClick={() => setTab('recommend')} data-testid="wb-tab-recommend">
+              Perfect Fit
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'smart'} className={`tab-btn ${tab === 'smart' ? 'active' : ''}`} onClick={() => setTab('smart')} data-testid="wb-tab-smart">
+              Smart Rules
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'ops'} className={`tab-btn ${tab === 'ops' ? 'active' : ''}`} onClick={() => setTab('ops')} data-testid="wb-tab-ops">
+              Merge / Split / Diff
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'bridge'} className={`tab-btn ${tab === 'bridge' ? 'active' : ''}`} onClick={() => setTab('bridge')} data-testid="wb-tab-bridge">
+              Sonic Bridge
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="grid-sidebar">
+        {/* Left Sidebar: Virtual Folders, Pinning & Playlist Shelf */}
+        <aside className="card stack-md" aria-label="Playlist shelf and folders">
+          <div className="stack-sm">
+            <div className="section-label">Local Virtual Folders</div>
+            <div className="row-wrap">
+              <button
+                type="button"
+                className={`btn btn-sm ${activeFolderFilter === 'all' ? 'btn-ink' : ''}`}
+                onClick={() => setActiveFolderFilter('all')}
+              >
+                All ({library.playlists.length})
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${activeFolderFilter === 'pinned' ? 'btn-ink' : ''}`}
+                onClick={() => setActiveFolderFilter('pinned')}
+              >
+                Pinned ({pinnedPlaylistIds.length})
+              </button>
+              {folders.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  className={`btn btn-sm ${activeFolderFilter === f.id ? 'btn-ink' : ''}`}
+                  onClick={() => setActiveFolderFilter(f.id)}
+                >
+                  {f.name}
+                </button>
+              ))}
+            </div>
+            <div className="row">
+              <input
+                type="text"
+                className="input"
+                placeholder="New virtual folder…"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                aria-label="New virtual folder name"
+              />
+              <button
+                type="button"
+                className="btn btn-icon"
+                aria-label="Create folder"
+                onClick={() => {
+                  createFolder(newFolderName);
+                  setNewFolderName('');
+                }}
+              >
+                <FolderPlus size={15} />
+              </button>
+            </div>
+          </div>
+
+          <div className="stack-sm">
+            <div className="section-label">Create Playlist</div>
+            <div className="row">
+              <input
+                type="text"
+                className="input"
+                placeholder="New playlist title…"
+                value={newPlaylistName}
+                onChange={(e) => setNewPlaylistName(e.target.value)}
+                aria-label="New playlist title"
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-icon"
+                aria-label="Create new playlist"
+                onClick={handleCreatePlaylist}
+                data-testid="create-playlist-btn"
+              >
+                <Plus size={15} />
+              </button>
+            </div>
+          </div>
+
+          <div className="data-list" style={{ maxHeight: 460, overflowY: 'auto' }}>
+            {visiblePlaylists.map((pl) => {
+              const health = analytics.playlistHealth.find((h) => h.playlistId === pl.id);
+              const isSelected = selectedPlaylist?.id === pl.id;
+              const isPinned = pinnedPlaylistIds.includes(pl.id);
+              return (
+                <div
+                  key={pl.id}
+                  className="data-row interactive"
+                  style={{
+                    background: isSelected ? 'var(--bg-surface-sunk)' : undefined,
+                    borderRadius: 6,
+                  }}
+                  onClick={() => setSelectedPlaylistId(pl.id)}
+                  data-testid={`playlist-item-${pl.id}`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm" style={{ fontWeight: isSelected ? 700 : 500 }}>
+                      {pl.name}
+                    </div>
+                    <div className="text-xs muted">
+                      {pl.items.length} items · {pl.readOnly ? 'Read-Only' : `Health ${health?.score ?? 100}`}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon"
+                    aria-label={isPinned ? `Unpin ${pl.name}` : `Pin ${pl.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      togglePinPlaylist(pl.id);
+                    }}
+                  >
+                    <Pin size={13} style={{ color: isPinned ? 'var(--accent-brass)' : 'var(--ink-muted)' }} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* Main Workbench Panel */}
+        <div className="stack-md min-w-0">
+          {tab === 'curator' && selectedPlaylist && (
+            <section className="card stack-md">
+              <div className="row-between" style={{ flexWrap: 'wrap' }}>
+                <div className="row min-w-0">
+                  <SleeveArt
+                    seed={selectedPlaylist.id}
+                    label={selectedPlaylist.name}
+                    imageUrl={selectedPlaylist.coverDataUrl}
+                    size={58}
+                  />
+                  <div className="min-w-0">
+                    <div className="row-wrap">
+                      <span className="section-label">Active Playlist</span>
+                      {selectedPlaylist.readOnly && <span className="badge badge-warn">Read-Only</span>}
+                      {selectedHealth && (
+                        <span className={`badge ${selectedHealth.score >= 80 ? 'badge-ok' : 'badge-warn'}`}>
+                          Health {selectedHealth.score}/100
+                        </span>
+                      )}
+                    </div>
+                    <h2 className="card-title truncate">{selectedPlaylist.name}</h2>
+                    <p className="card-subtitle">{selectedPlaylist.description}</p>
+                  </div>
+                </div>
+
+                <div className="row-wrap">
+                  <button type="button" className="btn btn-sm" onClick={handleClonePlaylist} data-testid="clone-playlist-btn">
+                    <Copy size={14} />
+                    Clone
+                  </button>
+                  {!selectedPlaylist.readOnly && (
+                    <>
+                      <button type="button" className="btn btn-sm btn-primary" onClick={handleTrueShuffle} data-testid="true-shuffle-btn">
+                        <Shuffle size={14} />
+                        True Shuffle (Artist Spread)
+                      </button>
+                      <label className="btn btn-sm" style={{ cursor: 'pointer' }}>
+                        <ImagePlus size={14} />
+                        Cover (&lt;256KB)
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png"
+                          className="sr-only"
+                          onChange={(e) => handleUploadCover(e.target.files?.[0] ?? null)}
+                        />
+                      </label>
+                      <button type="button" className="btn btn-sm btn-danger" onClick={handleDeletePlaylist}>
+                        <Trash2 size={14} />
+                        Delete
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {selectedPlaylist.readOnly && (
+                <div className="callout callout-warn">
+                  <p className="text-sm">
+                    <strong>Read-Only Playlist:</strong> Owned by {selectedPlaylist.ownerName}. Click <strong>Clone</strong> above to create an editable personal copy.
+                  </p>
+                </div>
+              )}
+
+              {/* Multi-sort + Export controls */}
+              <div className="row-between" style={{ flexWrap: 'wrap' }}>
+                <div className="row-wrap">
+                  <label className="text-xs muted" htmlFor="wb-sort">Sort view:</label>
+                  <select
+                    id="wb-sort"
+                    className="select input-inline"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                  >
+                    <option value="custom">Custom Order</option>
+                    <option value="title">Title (A–Z)</option>
+                    <option value="artist">Artist / Show</option>
+                    <option value="year">Release Year</option>
+                    <option value="duration">Duration</option>
+                  </select>
+                  {sortBy !== 'custom' && !selectedPlaylist.readOnly && (
+                    <button type="button" className="btn btn-sm btn-ink" onClick={handleApplySortedOrder}>
+                      Persist Order
+                    </button>
+                  )}
+                </div>
+
+                <div className="row-wrap">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() =>
+                      downloadTextFile(
+                        `${selectedPlaylist.name.toLowerCase().replace(/\s+/g, '-')}.csv`,
+                        exportPlaylistAsCsv(selectedPlaylist),
+                        'text/csv;charset=utf-8',
+                      )
+                    }
+                  >
+                    <Download size={13} />
+                    CSV
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() =>
+                      downloadTextFile(
+                        `${selectedPlaylist.name.toLowerCase().replace(/\s+/g, '-')}.json`,
+                        JSON.stringify(selectedPlaylist, null, 2),
+                        'application/json',
+                      )
+                    }
+                  >
+                    <Download size={13} />
+                    JSON
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() =>
+                      downloadTextFile(
+                        `${selectedPlaylist.name.toLowerCase().replace(/\s+/g, '-')}.md`,
+                        exportPlaylistAsMarkdown(selectedPlaylist),
+                        'text/markdown',
+                      )
+                    }
+                  >
+                    <Download size={13} />
+                    Markdown
+                  </button>
+                </div>
+              </div>
+
+              {/* Track / Episode list with drag & keyboard reorder */}
+              <div className="data-list">
+                {sortedItems.map((item, idx) => {
+                  const title = item.track?.name ?? item.episode?.name ?? item.uri;
+                  const sub = item.track
+                    ? `${item.track.artistNames.join(', ')} · ${item.track.albumName} (${item.track.releaseYear})`
+                    : item.episode
+                      ? `${item.episode.showName} · Podcast Episode`
+                      : 'Local / Unknown';
+                  const dur = item.track?.durationMs ?? item.episode?.durationMs ?? 0;
+                  return (
+                    <div
+                      key={`${item.uid}_${idx}`}
+                      className="data-row"
+                      draggable={!selectedPlaylist.readOnly && sortBy === 'custom'}
+                      onDragStart={() => setDragIdx(idx)}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={() => {
+                        if (dragIdx !== null && dragIdx !== idx) {
+                          handleMoveItem(dragIdx, idx);
+                        }
+                        setDragIdx(null);
+                      }}
+                    >
+                      <div className="row min-w-0 flex-1">
+                        <span className="rank-num">{idx + 1}</span>
+                        <SleeveArt
+                          seed={item.track?.id ?? item.episode?.id ?? item.uri}
+                          label={title}
+                          kind={item.itemType === 'episode' ? 'podcast' : 'music'}
+                          size={36}
+                        />
+                        <div className="min-w-0">
+                          <button
+                            type="button"
+                            className="entity-link truncate"
+                            style={{ maxWidth: '100%' }}
+                            onClick={() =>
+                              openEntity({
+                                type: item.itemType === 'episode' ? 'episode' : 'track',
+                                id: item.track?.id ?? item.episode?.id ?? item.uri,
+                              })
+                            }
+                          >
+                            {title}
+                          </button>
+                          <div className="truncate text-xs muted">{sub}</div>
+                        </div>
+                      </div>
+
+                      <div className="row">
+                        {item.isLocal && <span className="badge">Local File</span>}
+                        {item.track && !item.track.isAvailable && (
+                          <span className="badge badge-danger">Unavailable</span>
+                        )}
+                        <span className="font-mono text-xs muted">{formatDurationMs(dur)}</span>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-icon"
+                          aria-label={`Audition ${title}`}
+                          onClick={() =>
+                            startAudition({
+                              id: item.track?.id ?? item.episode?.id ?? item.uri,
+                              uri: item.uri,
+                              title,
+                              subtitle: sub,
+                              type: item.itemType,
+                              durationMs: dur,
+                              spotifyUrl: item.track?.spotifyUrl ?? item.episode?.spotifyUrl ?? 'https://open.spotify.com/',
+                              seed: item.uri,
+                            })
+                          }
+                        >
+                          <Play size={13} />
+                        </button>
+                        {!selectedPlaylist.readOnly && sortBy === 'custom' && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon"
+                              aria-label={`Move ${title} up`}
+                              disabled={idx === 0}
+                              onClick={() => handleMoveItem(idx, idx - 1)}
+                            >
+                              <ArrowUp size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon"
+                              aria-label={`Move ${title} down`}
+                              disabled={idx === sortedItems.length - 1}
+                              onClick={() => handleMoveItem(idx, idx + 1)}
+                            >
+                              <ArrowDown size={13} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Power Mode / Re-import box */}
+              {!selectedPlaylist.readOnly && (
+                <div className="card card-compact stack-sm" style={{ background: 'var(--bg-canvas)' }}>
+                  <div className="section-label">Re-Import from CSV / JSON / Spotify URIs</div>
+                  <div className="row">
+                    <input
+                      type="text"
+                      className="input font-mono text-xs"
+                      placeholder="Paste CSV/JSON export or spotify:track:… URIs"
+                      value={reimportText}
+                      onChange={(e) => setReimportText(e.target.value)}
+                    />
+                    <button type="button" className="btn btn-sm" onClick={handleReimport}>
+                      <Upload size={13} />
+                      Re-Import
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {tab === 'cleanup' && (
+            <div className="stack-md">
+              {/* 3-Layer Duplicate Detector */}
+              <section className="card stack-md">
+                <div className="row-between" style={{ flexWrap: 'wrap' }}>
+                  <div>
+                    <div className="section-label">Exact URI + ISRC + Fuzzy Edition Matcher</div>
+                    <h2 className="card-title">3-Layer Duplicate Detector</h2>
+                  </div>
+                  <div className="row-wrap">
+                    <div className="tabs">
+                      <button
+                        type="button"
+                        className={`tab-btn ${dedupeScope === 'playlist' ? 'active' : ''}`}
+                        onClick={() => setDedupeScope('playlist')}
+                      >
+                        Active Playlist
+                      </button>
+                      <button
+                        type="button"
+                        className={`tab-btn ${dedupeScope === 'liked' ? 'active' : ''}`}
+                        onClick={() => setDedupeScope('liked')}
+                      >
+                        Liked Songs
+                      </button>
+                    </div>
+                    {dupes.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        data-testid="dedupe-remove-btn"
+                        onClick={() => {
+                          if (dedupeScope === 'liked') {
+                            const uris = dupes.map((d) => d.removeUri);
+                            requestMutation(
+                              {
+                                title: 'Deduplicate Liked Songs',
+                                summary: `Remove ${uris.length} exact/ISRC/fuzzy duplicate tracks.`,
+                                targetName: 'Liked Songs',
+                                warnings: [],
+                                actionType: 'dedupe_liked',
+                                diffs: dupes.map((d) => ({
+                                  op: 'remove',
+                                  label: `${d.title} — ${d.artist}`,
+                                  detail: `[${d.layer.toUpperCase()}] ${d.reason}`,
+                                  uri: d.removeUri,
+                                })),
+                              },
+                              async (backend) => {
+                                await backend.removeTracks(uris);
+                              },
+                            );
+                          } else if (selectedPlaylist && !selectedPlaylist.readOnly) {
+                            const uris = dupes.map((d) => d.removeUri);
+                            const positions = dupes.map((d) => d.removeIndex);
+                            requestMutation(
+                              {
+                                title: `Deduplicate "${selectedPlaylist.name}"`,
+                                summary: `Remove ${positions.length} duplicate entries in-place.`,
+                                targetName: selectedPlaylist.name,
+                                warnings: [],
+                                actionType: 'dedupe_playlist',
+                                diffs: dupes.map((d) => ({
+                                  op: 'remove',
+                                  label: `${d.title} — ${d.artist}`,
+                                  detail: `[${d.layer.toUpperCase()}] #${d.removeIndex + 1} · ${d.reason}`,
+                                  uri: d.removeUri,
+                                })),
+                              },
+                              async (backend) => {
+                                await backend.removePlaylistItems(selectedPlaylist.id, uris, positions);
+                              },
+                            );
+                          }
+                        }}
+                      >
+                        <CopyCheck size={14} />
+                        Remove {dupes.length} Duplicates
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="data-list">
+                  {dupes.map((d, i) => (
+                    <div key={i} className="data-row">
+                      <div className="min-w-0">
+                        <div className="truncate" style={{ fontWeight: 600 }}>{d.title}</div>
+                        <div className="text-xs muted">{d.artist} · {d.reason}</div>
+                      </div>
+                      <span className="badge badge-brass">{d.layer.toUpperCase()}</span>
+                    </div>
+                  ))}
+                  {dupes.length === 0 && (
+                    <p className="text-sm muted">Zero duplicates detected in this scope.</p>
+                  )}
+                </div>
+              </section>
+
+              {/* Stale Liked Songs Pruner */}
+              <section className="card stack-md">
+                <div className="row-between" style={{ flexWrap: 'wrap' }}>
+                  <div>
+                    <div className="section-label">Library Shelf Hygiene</div>
+                    <h2 className="card-title">Stale Liked Track Pruner</h2>
+                  </div>
+                  <div className="row-wrap">
+                    <label className="text-xs font-mono" htmlFor="stale-slider">
+                      Unplayed &gt;{staleMonths}mo ({staleLiked.length})
+                    </label>
+                    <input
+                      id="stale-slider"
+                      type="range"
+                      min={6}
+                      max={36}
+                      step={3}
+                      value={staleMonths}
+                      onChange={(e) => setStaleMonths(Number(e.target.value))}
+                      className="range-input"
+                    />
+                    {staleLiked.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        onClick={() =>
+                          requestMutation(
+                            {
+                              title: `Prune ${staleLiked.length} Stale Liked Songs`,
+                              summary: `Remove tracks untouched for over ${staleMonths} months.`,
+                              targetName: 'Liked Songs',
+                              warnings: [],
+                              actionType: 'prune_stale',
+                              diffs: staleLiked.map((c) => ({
+                                op: 'remove',
+                                label: `${c.track.name} — ${c.track.artistNames[0]}`,
+                                detail: c.lastPlayedTs ? `Last played ${formatRelativeDays(c.lastPlayedTs)}` : '0 plays logged',
+                                uri: c.track.uri,
+                              })),
+                            },
+                            async (backend) => {
+                              await backend.removeTracks(staleLiked.map((c) => c.track.uri));
+                            },
+                          )
+                        }
+                      >
+                        Prune {staleLiked.length} Tracks
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              {/* Orphaned Likes, Unavailable Tracks, Dormant Artists & Albums */}
+              <div className="grid-2">
+                <section className="card stack-md">
+                  <div className="row-between">
+                    <div>
+                      <div className="section-label">Shelf Sweeper</div>
+                      <h3 className="card-title">Orphaned &amp; Unavailable</h3>
+                    </div>
+                  </div>
+                  <div className="callout">
+                    <div className="stack-sm flex-1">
+                      <strong>{orphanedLikes.length} Orphaned Liked Songs</strong>
+                      <span className="text-xs muted">Liked tracks not organized into any playlist yet.</span>
+                    </div>
+                    {orphanedLikes.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          requestMutation(
+                            {
+                              title: 'Collect Orphaned Likes into Playlist',
+                              summary: `Bundle ${orphanedLikes.slice(0, 40).length} orphaned liked songs into an inbox playlist.`,
+                              targetName: 'Orphaned Likes Inbox',
+                              warnings: [],
+                              actionType: 'bundle_orphans',
+                              diffs: orphanedLikes.slice(0, 40).map((t) => ({
+                                op: 'add',
+                                label: `${t.name} — ${t.artistNames[0]}`,
+                                detail: t.albumName,
+                                uri: t.uri,
+                              })),
+                            },
+                            async (backend) => {
+                              const pl = await backend.createPlaylist({ name: 'Orphaned Likes Inbox' });
+                              await backend.addPlaylistItems(pl.id, orphanedLikes.slice(0, 40).map((t) => t.uri));
+                            },
+                          )
+                        }
+                      >
+                        Bundle
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="callout callout-danger">
+                    <div className="stack-sm flex-1">
+                      <strong>{unavailable.likedUnavailable.length} Unavailable Liked Cuts</strong>
+                      <span className="text-xs muted">Region-locked or delisted tracks that silently skip.</span>
+                    </div>
+                    {unavailable.likedUnavailable.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        onClick={() =>
+                          requestMutation(
+                            {
+                              title: 'Sweep Unavailable Liked Tracks',
+                              summary: `Remove ${unavailable.likedUnavailable.length} unplayable tracks from Liked Songs.`,
+                              targetName: 'Liked Songs',
+                              warnings: [],
+                              actionType: 'sweep_unavailable',
+                              diffs: unavailable.likedUnavailable.map((t) => ({
+                                op: 'remove',
+                                label: `${t.name} — ${t.artistNames[0]}`,
+                                detail: 'Unavailable / region-locked',
+                                uri: t.uri,
+                              })),
+                            },
+                            async (backend) => {
+                              await backend.removeTracks(unavailable.likedUnavailable.map((t) => t.uri));
+                            },
+                          )
+                        }
+                      >
+                        Sweep
+                      </button>
+                    )}
+                  </div>
+                </section>
+
+                <section className="card stack-md">
+                  <div>
+                    <div className="section-label">Zero-Play Hygiene</div>
+                    <h3 className="card-title">Followed Artists &amp; Saved Albums</h3>
+                  </div>
+                  <div className="callout">
+                    <div className="stack-sm flex-1">
+                      <strong>{hygiene.unplayedArtists.length} Zero-Play Followed Artists</strong>
+                      <span className="text-xs muted">
+                        {hygiene.unplayedArtists.map((a) => a.name).join(', ') || 'All followed artists active!'}
+                      </span>
+                    </div>
+                    {hygiene.unplayedArtists.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          requestMutation(
+                            {
+                              title: 'Unfollow Dormant Artists',
+                              summary: `Unfollow ${hygiene.unplayedArtists.length} artists with zero streams in your history.`,
+                              targetName: 'Followed Artists',
+                              warnings: [],
+                              actionType: 'unfollow_artists',
+                              diffs: hygiene.unplayedArtists.map((a) => ({
+                                op: 'remove',
+                                label: a.name,
+                                detail: '0 plays logged',
+                                uri: a.uri,
+                              })),
+                            },
+                            async (backend) => {
+                              await backend.unfollowArtists(hygiene.unplayedArtists.map((a) => a.uri));
+                            },
+                          )
+                        }
+                      >
+                        Unfollow
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="callout">
+                    <div className="stack-sm flex-1">
+                      <strong>{hygiene.unplayedAlbums.length} Unplayed Saved Albums</strong>
+                      <span className="text-xs muted">Saved albums with zero listening events in history.</span>
+                    </div>
+                    {hygiene.unplayedAlbums.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          requestMutation(
+                            {
+                              title: 'Remove Unplayed Saved Albums',
+                              summary: `Remove ${hygiene.unplayedAlbums.length} untouched saved albums.`,
+                              targetName: 'Saved Albums',
+                              warnings: [],
+                              actionType: 'remove_albums',
+                              diffs: hygiene.unplayedAlbums.map((a) => ({
+                                op: 'remove',
+                                label: `${a.name} — ${a.artistName}`,
+                                detail: `${a.releaseYear} · 0 plays`,
+                                uri: a.uri,
+                              })),
+                            },
+                            async (backend) => {
+                              await backend.removeSavedAlbums(hygiene.unplayedAlbums.map((a) => a.uri));
+                            },
+                          )
+                        }
+                      >
+                        Clean
+                      </button>
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )}
+
+          {tab === 'recommend' && selectedPlaylist && (
+            <section className="card stack-md">
+              <div className="row-between">
+                <div>
+                  <div className="section-label">2026 Resilient Matcher · Zero Deprecated /recommendations</div>
+                  <h2 className="card-title">Perfect Fit for “{selectedPlaylist.name}”</h2>
+                  <p className="card-subtitle">
+                    Ranked 0–100% by shared genre taxonomy, release era, sonic profile alignment, and personal completion affinity.
+                  </p>
+                </div>
+              </div>
+              <div className="data-list">
+                {perfectFits.map((rec) => (
+                  <div key={rec.item.id} className="data-row">
+                    <div className="row min-w-0 flex-1">
+                      <span className="badge badge-ok">{rec.fitScore}% Fit</span>
+                      <SleeveArt seed={rec.item.id} label={rec.item.name} size={40} />
+                      <div className="min-w-0">
+                        <div className="truncate" style={{ fontWeight: 600 }}>{rec.item.name}</div>
+                        <div className="text-xs muted">{rec.item.artistNames.join(', ')} · {rec.item.albumName}</div>
+                        <div className="row-wrap" style={{ marginTop: 4 }}>
+                          {rec.reasons.map((r, i) => (
+                            <span key={i} className="badge">{r}</span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={selectedPlaylist.readOnly}
+                      onClick={() =>
+                        requestMutation(
+                          {
+                            title: `Add "${rec.item.name}" to "${selectedPlaylist.name}"`,
+                            summary: `${rec.fitScore}% fit match (${rec.reasons.join(', ')}).`,
+                            targetName: selectedPlaylist.name,
+                            warnings: [],
+                            actionType: 'add_fit_track',
+                            diffs: [
+                              {
+                                op: 'add',
+                                label: `${rec.item.name} — ${rec.item.artistNames[0]}`,
+                                detail: `${rec.fitScore}% Fit`,
+                                uri: rec.item.uri,
+                              },
+                            ],
+                          },
+                          async (backend) => {
+                            await backend.addPlaylistItems(selectedPlaylist.id, [rec.item.uri]);
+                          },
+                        )
+                      }
+                    >
+                      <ListPlus size={14} />
+                      Add
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {tab === 'smart' && (
+            <section className="card stack-md">
+              <div className="row-between" style={{ flexWrap: 'wrap' }}>
+                <div>
+                  <div className="section-label">Smarter Playlists · Multi-Rule Engine</div>
+                  <h2 className="card-title">Smart Rule Builder</h2>
+                </div>
+                {uxMode === 'guided' && (
+                  <button type="button" className="btn btn-sm" onClick={() => setUxMode('power')}>
+                    <Sliders size={13} />
+                    Unlock Power Regex
+                  </button>
+                )}
+              </div>
+
+              <div className="row-wrap">
+                <label className="text-xs muted" htmlFor="smart-comb">Match:</label>
+                <select
+                  id="smart-comb"
+                  className="select input-inline"
+                  value={combinator}
+                  onChange={(e) => setCombinator(e.target.value as 'AND' | 'OR')}
+                >
+                  <option value="AND">ALL rules (AND)</option>
+                  <option value="OR">ANY rule (OR)</option>
+                </select>
+                <input
+                  type="text"
+                  className="input input-inline flex-1"
+                  value={smartName}
+                  onChange={(e) => setSmartName(e.target.value)}
+                  aria-label="Smart playlist name"
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    setConditions((prev) => [
+                      ...prev,
+                      { id: `r_${Date.now()}`, field: 'plays', operator: 'gt', value: '3' },
+                    ])
+                  }
+                >
+                  <Plus size={13} />
+                  Add Rule
+                </button>
+              </div>
+
+              <div className="stack-sm">
+                {conditions.map((cond) => (
+                  <div key={cond.id} className="row-wrap">
+                    <select
+                      className="select input-inline"
+                      value={cond.field}
+                      onChange={(e) =>
+                        setConditions((prev) =>
+                          prev.map((c) =>
+                            c.id === cond.id ? { ...c, field: e.target.value as SmartRuleCondition['field'] } : c,
+                          ),
+                        )
+                      }
+                    >
+                      <option value="genre">Genre</option>
+                      <option value="artist">Artist</option>
+                      <option value="title">Title</option>
+                      <option value="releaseYear">Release Year</option>
+                      <option value="durationSec">Duration (sec)</option>
+                      <option value="plays">Play Count</option>
+                      <option value="skipRate">Skip Rate (%)</option>
+                      <option value="available">Available</option>
+                    </select>
+                    <select
+                      className="select input-inline"
+                      value={cond.operator}
+                      onChange={(e) =>
+                        setConditions((prev) =>
+                          prev.map((c) =>
+                            c.id === cond.id ? { ...c, operator: e.target.value as SmartRuleCondition['operator'] } : c,
+                          ),
+                        )
+                      }
+                    >
+                      <option value="contains">contains</option>
+                      <option value="equals">equals</option>
+                      <option value="gt">&gt;</option>
+                      <option value="lt">&lt;</option>
+                      {uxMode === 'power' && <option value="regex">regex (Power)</option>}
+                      <option value="is">is</option>
+                    </select>
+                    <input
+                      type="text"
+                      className="input input-inline flex-1"
+                      value={cond.value}
+                      onChange={(e) =>
+                        setConditions((prev) =>
+                          prev.map((c) => (c.id === cond.id ? { ...c, value: e.target.value } : c)),
+                        )
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon"
+                      aria-label="Remove rule"
+                      onClick={() => setConditions((prev) => prev.filter((c) => c.id !== cond.id))}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="row-between">
+                <span className="font-mono text-sm">
+                  Matched <strong>{smartMatches.length}</strong> tracks
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={smartMatches.length === 0}
+                  onClick={() =>
+                    requestMutation(
+                      {
+                        title: `Save Smart Playlist "${smartName}"`,
+                        summary: `Create playlist with ${smartMatches.length} rule-matched tracks.`,
+                        targetName: smartName,
+                        warnings: [],
+                        actionType: 'save_smart_rules',
+                        diffs: smartMatches.map((t) => ({
+                          op: 'add',
+                          label: `${t.name} — ${t.artistNames[0]}`,
+                          detail: `${t.genres.join(', ')} · ${t.releaseYear}`,
+                          uri: t.uri,
+                        })),
+                      },
+                      async (backend) => {
+                        const pl = await backend.createPlaylist({
+                          name: smartName,
+                          description: `Built with Soundcheck Smart Rules (${combinator}).`,
+                        });
+                        await backend.addPlaylistItems(pl.id, smartMatches.map((t) => t.uri));
+                      },
+                    )
+                  }
+                >
+                  <Sparkles size={14} />
+                  Save Matched as Playlist
+                </button>
+              </div>
+            </section>
+          )}
+
+          {tab === 'ops' && selectedPlaylist && comparePlaylist && (
+            <div className="stack-md">
+              <section className="card stack-md">
+                <div className="row-between" style={{ flexWrap: 'wrap' }}>
+                  <div>
+                    <div className="section-label">Set Math · Diff &amp; Merge</div>
+                    <h2 className="card-title">Compare &amp; Merge Playlists</h2>
+                  </div>
+                  <select
+                    className="select input-inline"
+                    value={comparePlaylist.id}
+                    onChange={(e) => setComparePlaylistId(e.target.value)}
+                    aria-label="Compare against playlist"
+                  >
+                    {library.playlists.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        Compare vs: {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {diffResult && (
+                  <div className="grid-3">
+                    <div className="callout" style={{ flexDirection: 'column' }}>
+                      <span className="section-label">Only in A</span>
+                      <strong className="kpi-value">{diffResult.onlyInA.length}</strong>
+                      <span className="text-xs muted truncate">{selectedPlaylist.name}</span>
+                    </div>
+                    <div className="callout callout-ok" style={{ flexDirection: 'column' }}>
+                      <span className="section-label">Shared Overlap</span>
+                      <strong className="kpi-value">{diffResult.shared.length}</strong>
+                      <span className="text-xs muted">In both playlists</span>
+                    </div>
+                    <div className="callout" style={{ flexDirection: 'column' }}>
+                      <span className="section-label">Only in B</span>
+                      <strong className="kpi-value">{diffResult.onlyInB.length}</strong>
+                      <span className="text-xs muted truncate">{comparePlaylist.name}</span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="row-wrap">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      const mergedUris = Array.from(
+                        new Set([
+                          ...selectedPlaylist.items.map((i) => i.uri),
+                          ...comparePlaylist.items.map((i) => i.uri),
+                        ]),
+                      );
+                      const name = `${selectedPlaylist.name} + ${comparePlaylist.name}`;
+                      requestMutation(
+                        {
+                          title: `Merge into "${name}"`,
+                          summary: `Deduplicated union of ${mergedUris.length} unique items.`,
+                          targetName: name,
+                          warnings: [],
+                          actionType: 'merge_playlists',
+                          diffs: mergedUris.slice(0, 20).map((u) => ({ op: 'add', label: u, detail: 'Union item', uri: u })),
+                        },
+                        async (backend) => {
+                          const pl = await backend.createPlaylist({ name });
+                          await backend.addPlaylistItems(pl.id, mergedUris);
+                        },
+                      );
+                    }}
+                  >
+                    <GitCompare size={14} />
+                    Merge A ∪ B (Deduplicated)
+                  </button>
+                </div>
+              </section>
+
+              <section className="card stack-md">
+                <div className="row-between">
+                  <div>
+                    <div className="section-label">Automatic Partitioning</div>
+                    <h2 className="card-title">Split “{selectedPlaylist.name}”</h2>
+                  </div>
+                  <select
+                    className="select input-inline"
+                    value={splitMode}
+                    onChange={(e) => setSplitMode(e.target.value as typeof splitMode)}
+                  >
+                    <option value="genre">By Primary Genre</option>
+                    <option value="decade">By Decade</option>
+                    <option value="contentType">Music vs Podcasts</option>
+                  </select>
+                </div>
+                <div className="row-wrap">
+                  {Object.entries(splitBuckets).map(([bucket, items]) => (
+                    <button
+                      key={bucket}
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        requestMutation(
+                          {
+                            title: `Create Split Playlist: ${selectedPlaylist.name} — ${bucket}`,
+                            summary: `Extract ${items.length} items from bucket "${bucket}".`,
+                            targetName: `${selectedPlaylist.name} — ${bucket}`,
+                            warnings: [],
+                            actionType: 'split_playlist',
+                            diffs: items.map((it) => ({
+                              op: 'add',
+                              label: it.track?.name ?? it.episode?.name ?? it.uri,
+                              detail: bucket,
+                              uri: it.uri,
+                            })),
+                          },
+                          async (backend) => {
+                            const pl = await backend.createPlaylist({
+                              name: `${selectedPlaylist.name} — ${bucket}`,
+                            });
+                            await backend.addPlaylistItems(pl.id, items.map((i) => i.uri));
+                          },
+                        )
+                      }
+                    >
+                      {bucket} ({items.length})
+                    </button>
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {tab === 'bridge' && (
+            <section className="card stack-md">
+              <div>
+                <div className="section-label">Boil the Frog · Smooth Sonic Interpolation</div>
+                <h2 className="card-title">Musical Journey (“Sonic Bridge”) Builder</h2>
+                <p className="card-subtitle">
+                  Pick any two songs in your library and Soundcheck charts a smooth stepping-stone path bridging genre, era, and sonic profile.
+                </p>
+              </div>
+              <div className="grid-3">
+                <div className="field">
+                  <label className="field-label" htmlFor="bridge-start">Origin Track</label>
+                  <select
+                    id="bridge-start"
+                    className="select"
+                    value={bridgeStartId}
+                    onChange={(e) => setBridgeStartId(e.target.value)}
+                  >
+                    {availableTracks.slice(0, 60).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} — {t.artistNames[0]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="bridge-end">Destination Track</label>
+                  <select
+                    id="bridge-end"
+                    className="select"
+                    value={bridgeEndId}
+                    onChange={(e) => setBridgeEndId(e.target.value)}
+                  >
+                    {availableTracks.slice(0, 60).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} — {t.artistNames[0]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="bridge-steps">Steps ({bridgeSteps})</label>
+                  <input
+                    id="bridge-steps"
+                    type="range"
+                    min={4}
+                    max={14}
+                    value={bridgeSteps}
+                    onChange={(e) => setBridgeSteps(Number(e.target.value))}
+                    className="range-input"
+                  />
+                </div>
+              </div>
+
+              <div className="data-list">
+                {bridgePath.map((step, i) => (
+                  <div key={step.track.id} className="data-row">
+                    <div className="row min-w-0">
+                      <span className="rank-num">{i + 1}</span>
+                      <div className="min-w-0">
+                        <div className="truncate" style={{ fontWeight: 600 }}>{step.track.name}</div>
+                        <div className="text-xs muted">{step.track.artistNames.join(', ')} · {step.stepNote}</div>
+                      </div>
+                    </div>
+                    <span className="badge">{step.track.releaseYear}</span>
+                  </div>
+                ))}
+              </div>
+
+              {bridgePath.length >= 2 && (
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      const title = `Sonic Bridge: ${bridgePath[0]!.track.artistNames[0]} → ${bridgePath[bridgePath.length - 1]!.track.artistNames[0]}`;
+                      requestMutation(
+                        {
+                          title: `Save "${title}"`,
+                          summary: `Create ${bridgePath.length}-track transitional journey playlist.`,
+                          targetName: title,
+                          warnings: [],
+                          actionType: 'save_sonic_bridge',
+                          diffs: bridgePath.map((s) => ({
+                            op: 'add',
+                            label: `${s.track.name} — ${s.track.artistNames[0]}`,
+                            detail: s.stepNote,
+                            uri: s.track.uri,
+                          })),
+                        },
+                        async (backend) => {
+                          const pl = await backend.createPlaylist({ name: title });
+                          await backend.addPlaylistItems(pl.id, bridgePath.map((s) => s.track.uri));
+                        },
+                      );
+                    }}
+                  >
+                    <Wand2 size={14} />
+                    Save Sonic Bridge Playlist
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

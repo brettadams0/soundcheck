@@ -1,0 +1,564 @@
+import React, { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Clock,
+  Headphones,
+  ListPlus,
+  Play,
+  Sparkles,
+  Trash2,
+  UserMinus,
+} from 'lucide-react';
+import { useSoundcheck } from '../store/SoundcheckContext';
+import {
+  auditDormantShows,
+  categorizeSavedEpisodes,
+  groupBacklogByShow,
+  packCommuteQueue,
+  recommendPerfectFitPodcasts,
+} from '../engines/managementEngine';
+import { SleeveArt } from '../components/SleeveArt';
+import { PodcastCharts } from '../components/charts/PodcastCharts';
+import { formatDurationMs, formatRelativeDays } from '../utils/format';
+
+type PodcastTab = 'sweeper' | 'backlog' | 'commute' | 'shows' | 'recommend';
+
+export const PodcastsPage: React.FC = () => {
+  const { library, streams, analytics, requestMutation, openEntity, startAudition } = useSoundcheck();
+
+  const [tab, setTab] = useState<PodcastTab>('sweeper');
+  const [bucketFilter, setBucketFilter] = useState<'all' | 'finished' | 'abandoned' | 'stale' | 'inProgress' | 'unplayed'>('all');
+  const [selectedUris, setSelectedUris] = useState<Set<string>>(new Set());
+
+  // Commute Duration Packer controls
+  const [commuteMinutes, setCommuteMinutes] = useState(45);
+  const [commuteMode, setCommuteMode] = useState<'podcast' | 'mixed' | 'music'>('mixed');
+
+  const buckets = useMemo(() => categorizeSavedEpisodes(library.savedEpisodes), [library.savedEpisodes]);
+  const backlogByShow = useMemo(
+    () => groupBacklogByShow(library.savedEpisodes, library.followedShows),
+    [library.savedEpisodes, library.followedShows],
+  );
+  const showAudits = useMemo(
+    () => auditDormantShows(library.followedShows, streams, 180),
+    [library.followedShows, streams],
+  );
+  const commutePack = useMemo(
+    () =>
+      packCommuteQueue({
+        targetMinutes: commuteMinutes,
+        mode: commuteMode,
+        episodes: library.savedEpisodes,
+        tracks: library.likedTracks,
+      }),
+    [commuteMinutes, commuteMode, library.savedEpisodes, library.likedTracks],
+  );
+  const fitPodcasts = useMemo(
+    () => recommendPerfectFitPodcasts(library, streams),
+    [library, streams],
+  );
+
+  const visibleEpisodes = useMemo(() => {
+    if (bucketFilter === 'finished') return buckets.finished;
+    if (bucketFilter === 'abandoned') return buckets.abandoned;
+    if (bucketFilter === 'stale') return buckets.staleOver6Mo;
+    if (bucketFilter === 'inProgress') return buckets.inProgress;
+    if (bucketFilter === 'unplayed') return buckets.unplayed;
+    return library.savedEpisodes;
+  }, [bucketFilter, buckets, library.savedEpisodes]);
+
+  const sweepEpisodes = (label: string, uris: string[]) => {
+    if (uris.length === 0) return;
+    const epLookup = new Map(library.savedEpisodes.map((e) => [e.uri, e]));
+    requestMutation(
+      {
+        title: `Sweep ${label} (${uris.length} episodes)`,
+        summary: `Remove ${uris.length} episodes from Your Episodes queue via 2026 Unified Library.`,
+        targetName: 'Your Episodes',
+        warnings: [],
+        actionType: 'sweep_episodes',
+        diffs: uris.map((u) => {
+          const ep = epLookup.get(u);
+          return {
+            op: 'remove',
+            label: ep?.name ?? u,
+            detail: ep ? `${ep.showName} · ${Math.round(ep.durationMs / 60_000)}m` : '',
+            uri: u,
+          };
+        }),
+      },
+      async (backend) => {
+        await backend.removeSavedEpisodes(uris);
+        setSelectedUris(new Set());
+      },
+    );
+  };
+
+  const toggleSelect = (uri: string) => {
+    setSelectedUris((prev) => {
+      const next = new Set(prev);
+      if (next.has(uri)) next.delete(uri);
+      else next.add(uri);
+      return next;
+    });
+  };
+
+  const dormantShows = showAudits.filter((s) => s.isDormant);
+
+  return (
+    <div className="stack-lg">
+      <header className="page-header">
+        <div>
+          <div className="page-kicker" style={{ color: 'var(--accent-podcast)' }}>
+            First-Class Podcast Parity · Pocket Casts-Grade Queue Management
+          </div>
+          <h1 className="page-title">Podcast Studio &amp; Commute Packer</h1>
+          <p className="page-subtitle">
+            Batch-sweep finished or abandoned episodes in Your Episodes, triage backlogs by show, unfollow dormant feeds, and pack exact-minute commute queues using live resume points.
+          </p>
+        </div>
+
+        <div className="page-actions">
+          <div className="tabs" role="tablist" aria-label="Podcast studio tools">
+            <button type="button" role="tab" aria-selected={tab === 'sweeper'} className={`tab-btn ${tab === 'sweeper' ? 'active' : ''}`} onClick={() => setTab('sweeper')} data-testid="pod-tab-sweeper">
+              Episode Sweeper ({library.savedEpisodes.length})
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'backlog'} className={`tab-btn ${tab === 'backlog' ? 'active' : ''}`} onClick={() => setTab('backlog')} data-testid="pod-tab-backlog">
+              Show Backlog
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'commute'} className={`tab-btn ${tab === 'commute' ? 'active' : ''}`} onClick={() => setTab('commute')} data-testid="pod-tab-commute">
+              Commute Packer
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'shows'} className={`tab-btn ${tab === 'shows' ? 'active' : ''}`} onClick={() => setTab('shows')} data-testid="pod-tab-shows">
+              Dormant Shows ({dormantShows.length})
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'recommend'} className={`tab-btn ${tab === 'recommend' ? 'active' : ''}`} onClick={() => setTab('recommend')} data-testid="pod-tab-recommend">
+              Perfect Fit
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <PodcastCharts podcast={analytics.podcastAnalytics} />
+
+      {tab === 'sweeper' && (
+        <section className="card stack-md">
+          <div className="row-between" style={{ flexWrap: 'wrap' }}>
+            <div>
+              <div className="section-label">Your Episodes · Resume-Point Aware</div>
+              <h2 className="card-title">Batch Episode Sweeper</h2>
+            </div>
+
+            <div className="row-wrap">
+              <button
+                type="button"
+                className="btn btn-sm btn-podcast"
+                disabled={buckets.finished.length === 0}
+                onClick={() => sweepEpisodes('Finished Episodes', buckets.finished.map((e) => e.uri))}
+                data-testid="sweep-finished-btn"
+              >
+                <CheckCircle2 size={14} />
+                Sweep Finished ({buckets.finished.length})
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={buckets.abandoned.length === 0}
+                onClick={() => sweepEpisodes('Abandoned Episodes (<10% / >90%)', buckets.abandoned.map((e) => e.uri))}
+              >
+                Sweep Abandoned ({buckets.abandoned.length})
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={buckets.staleOver6Mo.length === 0}
+                onClick={() => sweepEpisodes('Stale >6mo Episodes', buckets.staleOver6Mo.map((e) => e.uri))}
+              >
+                Sweep &gt;6mo ({buckets.staleOver6Mo.length})
+              </button>
+              {selectedUris.size > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  onClick={() => sweepEpisodes('Selected Episodes', Array.from(selectedUris))}
+                >
+                  <Trash2 size={13} />
+                  Remove Selected ({selectedUris.size})
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="tabs">
+            {(
+              [
+                ['all', `All (${library.savedEpisodes.length})`],
+                ['finished', `Finished (${buckets.finished.length})`],
+                ['abandoned', `Abandoned (${buckets.abandoned.length})`],
+                ['stale', `>6 Months (${buckets.staleOver6Mo.length})`],
+                ['inProgress', `In Progress (${buckets.inProgress.length})`],
+                ['unplayed', `Unplayed (${buckets.unplayed.length})`],
+              ] as const
+            ).map(([key, lbl]) => (
+              <button
+                key={key}
+                type="button"
+                className={`tab-btn ${bucketFilter === key ? 'active' : ''}`}
+                onClick={() => setBucketFilter(key)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
+          <div className="data-list">
+            {visibleEpisodes.map((ep) => {
+              const pct = ep.resumePoint.fullyPlayed
+                ? 100
+                : Math.round((ep.resumePoint.resumePositionMs / Math.max(1, ep.durationMs)) * 100);
+              const remMs = Math.max(0, ep.durationMs - ep.resumePoint.resumePositionMs);
+              return (
+                <div key={ep.id} className="data-row">
+                  <div className="row min-w-0 flex-1">
+                    <input
+                      type="checkbox"
+                      checked={selectedUris.has(ep.uri)}
+                      onChange={() => toggleSelect(ep.uri)}
+                      aria-label={`Select ${ep.name}`}
+                    />
+                    <SleeveArt seed={ep.showId} label={ep.showName} kind="podcast" size={40} />
+                    <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        className="entity-link truncate"
+                        style={{ maxWidth: '100%' }}
+                        onClick={() => openEntity({ type: 'episode', id: ep.id })}
+                      >
+                        {ep.name}
+                      </button>
+                      <div className="text-xs muted">
+                        {ep.showName} · {formatRelativeDays(ep.releaseDate)} ·{' '}
+                        {ep.resumePoint.fullyPlayed ? 'Completed' : `${Math.round(remMs / 60_000)}m left`}
+                      </div>
+                      <div className="progress-track" style={{ maxWidth: 220, height: 5, marginTop: 5 }}>
+                        <div className="progress-fill podcast" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="row">
+                    <span
+                      className={`badge ${
+                        ep.resumePoint.fullyPlayed
+                          ? 'badge-ok'
+                          : pct > 0 && (pct < 10 || pct > 90)
+                            ? 'badge-warn'
+                            : 'badge-podcast'
+                      }`}
+                    >
+                      {ep.resumePoint.fullyPlayed ? '100% Done' : `${pct}%`}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon"
+                      aria-label={`Audition ${ep.name}`}
+                      onClick={() =>
+                        startAudition({
+                          id: ep.id,
+                          uri: ep.uri,
+                          title: ep.name,
+                          subtitle: ep.showName,
+                          type: 'episode',
+                          durationMs: ep.durationMs,
+                          spotifyUrl: ep.spotifyUrl,
+                          seed: ep.showId,
+                        })
+                      }
+                    >
+                      <Play size={13} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {tab === 'backlog' && (
+        <section className="stack-md">
+          <div className="grid-2">
+            {backlogByShow.map((grp) => (
+              <article key={grp.showId} className="card stack-sm">
+                <div className="row-between">
+                  <div className="row min-w-0">
+                    <SleeveArt seed={grp.showId} label={grp.showName} kind="podcast" size={44} />
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        className="entity-link truncate"
+                        onClick={() => openEntity({ type: 'show', id: grp.showId })}
+                      >
+                        {grp.showName}
+                      </button>
+                      <div className="text-xs muted">
+                        {grp.episodes.length} queued · {grp.remainingMinutes} min remaining
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => sweepEpisodes(`${grp.showName} Backlog`, grp.episodes.map((e) => e.uri))}
+                  >
+                    Clear Show Queue
+                  </button>
+                </div>
+                <div className="data-list">
+                  {grp.episodes.map((ep) => (
+                    <div key={ep.id} className="data-row" style={{ padding: '7px 4px' }}>
+                      <span className="truncate text-sm">{ep.name}</span>
+                      <span className="font-mono text-xs muted">
+                        {Math.round((ep.durationMs - ep.resumePoint.resumePositionMs) / 60_000)}m left
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {tab === 'commute' && (
+        <section className="card stack-md">
+          <div className="row-between" style={{ flexWrap: 'wrap' }}>
+            <div>
+              <div className="section-label">Exact Remaining-Time Bin Packing</div>
+              <h2 className="card-title">Commute Duration Packer</h2>
+              <p className="card-subtitle">
+                Accounts for your live <code>resume_point</code> so half-listened episodes count only their remaining minutes.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-podcast"
+              disabled={commutePack.items.length === 0}
+              data-testid="save-commute-btn"
+              onClick={() => {
+                const name = `Commute Tape (${commuteMinutes}m ${commuteMode})`;
+                requestMutation(
+                  {
+                    title: `Save "${name}"`,
+                    summary: `Create ${commutePack.totalMinutes}-minute playlist with ${commutePack.items.length} items.`,
+                    targetName: name,
+                    warnings: [],
+                    actionType: 'save_commute',
+                    diffs: commutePack.items.map((item) => ({
+                      op: 'add',
+                      label: item.title,
+                      detail: `${item.subtitle} · ${formatDurationMs(item.remainingMs)} remaining`,
+                      uri: item.uri,
+                    })),
+                  },
+                  async (backend) => {
+                    const pl = await backend.createPlaylist({
+                      name,
+                      description: `Packed to ${commutePack.totalMinutes} min in Soundcheck Commute Packer.`,
+                    });
+                    await backend.addPlaylistItems(pl.id, commutePack.items.map((i) => i.uri));
+                  },
+                );
+              }}
+            >
+              <ListPlus size={15} />
+              Save as Playlist ({commutePack.totalMinutes}m)
+            </button>
+          </div>
+
+          <div className="grid-2">
+            <div className="field">
+              <label className="field-label" htmlFor="commute-slider">
+                <Clock size={13} style={{ verticalAlign: -2, marginRight: 5 }} />
+                Target Commute: <span className="font-mono">{commuteMinutes} minutes</span>
+              </label>
+              <input
+                id="commute-slider"
+                type="range"
+                min={15}
+                max={120}
+                step={5}
+                value={commuteMinutes}
+                onChange={(e) => setCommuteMinutes(Number(e.target.value))}
+                className="range-input"
+              />
+            </div>
+
+            <div className="field">
+              <span className="field-label">Audio Mix</span>
+              <div className="tabs">
+                {(['podcast', 'mixed', 'music'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`tab-btn ${commuteMode === m ? 'active' : ''}`}
+                    onClick={() => setCommuteMode(m)}
+                  >
+                    {m === 'podcast' ? 'Podcasts Only' : m === 'mixed' ? 'Mixed' : 'Music Only'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="callout callout-ok">
+            <Headphones size={18} />
+            <p className="text-sm">
+              Packed <strong className="font-mono">{commutePack.totalMinutes} min</strong> across{' '}
+              <strong>{commutePack.items.length}</strong> items (delta{' '}
+              <span className="font-mono">
+                {commutePack.deltaMinutes >= 0 ? `+${commutePack.deltaMinutes}` : commutePack.deltaMinutes}m
+              </span>{' '}
+              from target).
+            </p>
+          </div>
+
+          <div className="data-list">
+            {commutePack.items.map((item, idx) => (
+              <div key={item.uri} className="data-row">
+                <div className="row min-w-0">
+                  <span className="rank-num">{idx + 1}</span>
+                  <span className={`badge ${item.type === 'episode' ? 'badge-podcast' : 'badge-music'}`}>
+                    {item.type === 'episode' ? 'POD' : 'MUS'}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate" style={{ fontWeight: 600 }}>{item.title}</div>
+                    <div className="text-xs muted">{item.subtitle}</div>
+                  </div>
+                </div>
+                <span className="font-mono text-xs">{formatDurationMs(item.remainingMs)}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {tab === 'shows' && (
+        <section className="card stack-md">
+          <div className="row-between" style={{ flexWrap: 'wrap' }}>
+            <div>
+              <div className="section-label">Feed Freshness Audit</div>
+              <h2 className="card-title">Followed Shows &amp; Dormancy Manager</h2>
+            </div>
+            {dormantShows.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                onClick={() =>
+                  requestMutation(
+                    {
+                      title: `Unfollow ${dormantShows.length} Dormant Shows`,
+                      summary: 'Unfollow shows with no new release or listen in 180+ days.',
+                      targetName: 'Followed Shows',
+                      warnings: [],
+                      actionType: 'unfollow_dormant_shows',
+                      diffs: dormantShows.map((s) => ({
+                        op: 'remove',
+                        label: s.show.name,
+                        detail: `Last release ${s.daysSinceRelease}d ago`,
+                        uri: s.show.uri,
+                      })),
+                    },
+                    async (backend) => {
+                      await backend.unfollowShows(dormantShows.map((s) => s.show.uri));
+                    },
+                  )
+                }
+              >
+                <UserMinus size={14} />
+                Unfollow Dormant ({dormantShows.length})
+              </button>
+            )}
+          </div>
+
+          <div className="data-list">
+            {showAudits.map((row) => (
+              <div key={row.show.id} className="data-row">
+                <div className="row min-w-0 flex-1">
+                  <SleeveArt seed={row.show.id} label={row.show.name} kind="podcast" size={42} />
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      className="entity-link truncate"
+                      onClick={() => openEntity({ type: 'show', id: row.show.id })}
+                    >
+                      {row.show.name}
+                    </button>
+                    <div className="text-xs muted">
+                      {row.show.publisher} · {row.show.category} · Last episode {row.daysSinceRelease}d ago
+                    </div>
+                  </div>
+                </div>
+                <div className="row">
+                  <span className={`badge ${row.isDormant ? 'badge-warn' : 'badge-ok'}`}>
+                    {row.isDormant ? 'Dormant' : 'Active'}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {tab === 'recommend' && (
+        <section className="card stack-md">
+          <div>
+            <div className="section-label">Up Next · Personalized Fit Scoring</div>
+            <h2 className="card-title">Perfect Fit Podcast Picks</h2>
+            <p className="card-subtitle">
+              Ranked by show completion discipline, ideal commute length, and fresh release timing.
+            </p>
+          </div>
+          <div className="data-list">
+            {fitPodcasts.map((rec) => (
+              <div key={rec.item.id} className="data-row">
+                <div className="row min-w-0 flex-1">
+                  <span className="badge badge-podcast">{rec.fitScore}% Fit</span>
+                  <SleeveArt seed={rec.item.showId} label={rec.item.showName} kind="podcast" size={42} />
+                  <div className="min-w-0">
+                    <div className="truncate" style={{ fontWeight: 600 }}>{rec.item.name}</div>
+                    <div className="text-xs muted">{rec.item.showName}</div>
+                    <div className="row-wrap" style={{ marginTop: 4 }}>
+                      {rec.reasons.map((r, i) => (
+                        <span key={i} className="badge">{r}</span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-podcast"
+                  onClick={() =>
+                    startAudition({
+                      id: rec.item.id,
+                      uri: rec.item.uri,
+                      title: rec.item.name,
+                      subtitle: rec.item.showName,
+                      type: 'episode',
+                      durationMs: rec.item.durationMs,
+                      spotifyUrl: rec.item.spotifyUrl,
+                      seed: rec.item.showId,
+                    })
+                  }
+                >
+                  <Sparkles size={13} />
+                  Audition
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+};
