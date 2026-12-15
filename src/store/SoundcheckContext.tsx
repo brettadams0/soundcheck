@@ -1,0 +1,624 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  ActionRecord,
+  AuditionItem,
+  AuthState,
+  ContentFilter,
+  DataMode,
+  DateRangeKey,
+  DryRunPlan,
+  EntityRef,
+  ImportSummary,
+  LibrarySnapshot,
+  RoutePath,
+  StreamEvent,
+  ThemeMode,
+  UserProfile,
+  UxMode,
+  VirtualFolder,
+} from '../types/domain';
+import { buildDemoDataset } from '../data/demoSeed';
+import type { ISpotifyBackend } from '../data/backend';
+import { DemoLocalBackend } from '../data/demoBackend';
+import { LiveSpotifyBackend, SpotifyApiError } from '../data/liveBackend';
+import { soundcheckDb } from '../data/db';
+import { clearStoredAuth, handleOAuthCallbackIfPresent, loadStoredAuth, saveClientId } from '../data/auth';
+import { parseSpotifyExportFiles } from '../data/parseExportClient';
+import { computeAnalytics, type AnalyticsSummary } from '../engines/analyticsEngine';
+import { buildAudioPersona, type AudioPersona } from '../engines/personaEngine';
+
+export interface ToastMessage {
+  id: string;
+  text: string;
+  actionId?: string;
+}
+
+interface PendingMutation {
+  plan: DryRunPlan;
+  execute: (backend: ISpotifyBackend) => Promise<void>;
+}
+
+interface SoundcheckContextValue {
+  route: RoutePath;
+  navigate: (to: RoutePath) => void;
+  dataMode: DataMode;
+  switchDataMode: (mode: DataMode) => Promise<void>;
+  resetDemoStudio: () => void;
+
+  uxMode: UxMode;
+  setUxMode: (mode: UxMode) => void;
+  theme: ThemeMode;
+  setTheme: (t: ThemeMode) => void;
+
+  dateRange: DateRangeKey;
+  setDateRange: (r: DateRangeKey) => void;
+  contentFilter: ContentFilter;
+  setContentFilter: (f: ContentFilter) => void;
+
+  profile: UserProfile;
+  streams: StreamEvent[];
+  library: LibrarySnapshot;
+  inferences: string[];
+  importSummary: ImportSummary | null;
+  hasExportVault: boolean;
+  isImporting: boolean;
+  importError: string | null;
+  importFiles: (files: File[]) => Promise<void>;
+  purgeVault: () => Promise<void>;
+
+  auth: AuthState;
+  setClientId: (id: string) => void;
+  disconnectLive: () => void;
+  musicBrainzEnabled: boolean;
+  setMusicBrainzEnabled: (v: boolean) => void;
+
+  analytics: AnalyticsSummary;
+  persona: AudioPersona;
+
+  folders: VirtualFolder[];
+  pinnedPlaylistIds: string[];
+  createFolder: (name: string) => void;
+  togglePlaylistInFolder: (folderId: string, playlistId: string) => void;
+  togglePinPlaylist: (playlistId: string) => void;
+
+  // Universal Dry-Run & Undo pipeline
+  pendingMutation: PendingMutation | null;
+  isMutating: boolean;
+  requestMutation: (plan: DryRunPlan, execute: (backend: ISpotifyBackend) => Promise<void>) => void;
+  confirmMutation: () => Promise<void>;
+  cancelMutation: () => void;
+  actionHistory: ActionRecord[];
+  historyOpen: boolean;
+  setHistoryOpen: (open: boolean) => void;
+  undoAction: (actionId: string) => Promise<void>;
+
+  // Universal Entity Detail Drawer
+  activeEntity: EntityRef | null;
+  openEntity: (ref: EntityRef) => void;
+  closeEntity: () => void;
+
+  // Embedded Audition Bar
+  auditionItem: AuditionItem | null;
+  auditionPlaying: boolean;
+  startAudition: (item: AuditionItem) => void;
+  toggleAuditionPlay: () => void;
+  closeAudition: () => void;
+
+  // Active Guided Wizard trigger
+  activeWizardId: string | null;
+  openWizard: (id: string) => void;
+  closeWizard: () => void;
+
+  toasts: ToastMessage[];
+  pushToast: (text: string, actionId?: string) => void;
+}
+
+const VALID_ROUTES: readonly RoutePath[] = ['/', '/analytics', '/workbench', '/podcasts', '/share', '/data'];
+
+function readHashRoute(): RoutePath {
+  if (typeof window === 'undefined') return '/';
+  const raw = window.location.hash.replace(/^#/, '') || '/';
+  const clean = raw.split('?')[0] as RoutePath;
+  return VALID_ROUTES.includes(clean) ? clean : '/';
+}
+
+const SoundcheckContext = createContext<SoundcheckContextValue | null>(null);
+
+export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialDemo = useMemo(() => buildDemoDataset(), []);
+  const backendRef = useRef<ISpotifyBackend>(
+    new DemoLocalBackend(initialDemo.profile, initialDemo.library, 'demo'),
+  );
+
+  const [route, setRoute] = useState<RoutePath>(readHashRoute);
+  const [dataMode, setDataMode] = useState<DataMode>('demo');
+  const [uxMode, setUxModeState] = useState<UxMode>(() => {
+    try {
+      return localStorage.getItem('soundcheck_ux_mode') === 'power' ? 'power' : 'guided';
+    } catch {
+      return 'guided';
+    }
+  });
+  const [theme, setThemeState] = useState<ThemeMode>(() => {
+    try {
+      return localStorage.getItem('soundcheck_theme') === 'tape' ? 'tape' : 'paper';
+    } catch {
+      return 'paper';
+    }
+  });
+  const [dateRange, setDateRange] = useState<DateRangeKey>('all');
+  const [contentFilter, setContentFilter] = useState<ContentFilter>('all');
+
+  const [profile, setProfile] = useState<UserProfile>(initialDemo.profile);
+  const [streams, setStreams] = useState<StreamEvent[]>(initialDemo.streams);
+  const [library, setLibrary] = useState<LibrarySnapshot>(initialDemo.library);
+  const [inferences, setInferences] = useState<string[]>(initialDemo.inferences);
+  const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
+  const [hasExportVault, setHasExportVault] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const [auth, setAuth] = useState<AuthState>(loadStoredAuth);
+  const [musicBrainzEnabled, setMusicBrainzEnabled] = useState(false);
+
+  const [folders, setFolders] = useState<VirtualFolder[]>(initialDemo.defaultFolders);
+  const [pinnedPlaylistIds, setPinnedPlaylistIds] = useState<string[]>(initialDemo.defaultPinned);
+
+  const [pendingMutation, setPendingMutation] = useState<PendingMutation | null>(null);
+  const [isMutating, setIsMutating] = useState(false);
+  const [actionHistory, setActionHistory] = useState<ActionRecord[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  const [activeEntity, setActiveEntity] = useState<EntityRef | null>(null);
+  const [auditionItem, setAuditionItem] = useState<AuditionItem | null>(null);
+  const [auditionPlaying, setAuditionPlaying] = useState(false);
+  const [activeWizardId, setActiveWizardId] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const pushToast = useCallback((text: string, actionId?: string) => {
+    const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, text, actionId }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 5200);
+  }, []);
+
+  // Sync theme attribute to <html>
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', theme === 'tape' ? '#171614' : '#F6F3EC');
+    try {
+      localStorage.setItem('soundcheck_theme', theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  const setTheme = useCallback((t: ThemeMode) => setThemeState(t), []);
+
+  const setUxMode = useCallback((m: UxMode) => {
+    setUxModeState(m);
+    try {
+      localStorage.setItem('soundcheck_ux_mode', m);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Hash navigation listener
+  useEffect(() => {
+    const onHash = () => setRoute(readHashRoute());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  const navigate = useCallback((to: RoutePath) => {
+    window.location.hash = `#${to}`;
+    setRoute(to);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const syncFromBackend = useCallback(async (backend: ISpotifyBackend) => {
+    const [prof, likedTracks, playlists, followedShows, savedEpisodes, followedArtists, savedAlbums] =
+      await Promise.all([
+        backend.getProfile(),
+        backend.getLikedTracks(),
+        backend.getPlaylists(),
+        backend.getFollowedShows(),
+        backend.getSavedEpisodes(),
+        backend.getFollowedArtists(),
+        backend.getSavedAlbums(),
+      ]);
+    setProfile(prof);
+    setLibrary({
+      likedTracks,
+      playlists,
+      followedShows,
+      savedEpisodes,
+      followedArtists,
+      savedAlbums,
+    });
+  }, []);
+
+  // Hydrate persisted vault, folders, pins, action history & handle PKCE callback on mount
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [vault, savedFolders, savedPins, savedHistory] = await Promise.all([
+        soundcheckDb.loadExportVault(),
+        soundcheckDb.loadFolders(),
+        soundcheckDb.loadPinned(),
+        soundcheckDb.loadActionHistory(),
+      ]);
+      if (!active) return;
+      if (vault) {
+        setHasExportVault(true);
+        setImportSummary(vault.importSummary);
+      }
+      if (savedFolders && savedFolders.length > 0) setFolders(savedFolders);
+      if (savedPins) setPinnedPlaylistIds(savedPins);
+      if (savedHistory) setActionHistory(savedHistory);
+
+      const callbackAuth = await handleOAuthCallbackIfPresent();
+      if (!active || !callbackAuth) return;
+      setAuth(callbackAuth);
+      if (callbackAuth.status === 'connected' && callbackAuth.accessToken) {
+        try {
+          const live = new LiveSpotifyBackend(callbackAuth.accessToken);
+          backendRef.current = live;
+          await syncFromBackend(live);
+          setDataMode('live');
+          pushToast('Connected to your Live Spotify account.');
+        } catch (err) {
+          if (err instanceof SpotifyApiError && err.code === 'ALLOWLIST_403') {
+            setAuth({
+              ...callbackAuth,
+              status: 'allowlist_blocked',
+              errorMessage: err.message,
+            });
+          } else {
+            setAuth({
+              ...callbackAuth,
+              status: 'error',
+              errorMessage: err instanceof Error ? err.message : 'Failed to load Spotify profile.',
+            });
+          }
+          // Safely stay in Demo mode
+          backendRef.current = new DemoLocalBackend(initialDemo.profile, initialDemo.library, 'demo');
+          setDataMode('demo');
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [initialDemo, pushToast, syncFromBackend]);
+
+  const switchDataMode = useCallback(
+    async (target: DataMode) => {
+      if (target === 'demo') {
+        const fresh = buildDemoDataset();
+        backendRef.current = new DemoLocalBackend(fresh.profile, fresh.library, 'demo');
+        setProfile(fresh.profile);
+        setStreams(fresh.streams);
+        setLibrary(fresh.library);
+        setInferences(fresh.inferences);
+        setDataMode('demo');
+        pushToast('Switched to Interactive Demo Studio.');
+        return;
+      }
+
+      if (target === 'export') {
+        const vault = await soundcheckDb.loadExportVault();
+        if (!vault) {
+          navigate('/data');
+          pushToast('Drop your Spotify export ZIP or JSON files to activate Export Analyzer.');
+          return;
+        }
+        const expProfile: UserProfile = {
+          accountId: 'local_export',
+          displayName: 'Local Export Tape',
+          externalUrl: 'https://open.spotify.com/',
+        };
+        backendRef.current = new DemoLocalBackend(expProfile, vault.library, 'export');
+        setProfile(expProfile);
+        setStreams(vault.streams);
+        setLibrary(vault.library);
+        setInferences(vault.inferences);
+        setImportSummary(vault.importSummary);
+        setDataMode('export');
+        pushToast(`Loaded Local Export (${vault.streams.length.toLocaleString()} streams).`);
+        return;
+      }
+
+      if (target === 'live') {
+        if (auth.status !== 'connected' || !auth.accessToken) {
+          navigate('/data');
+          pushToast('Connect your Spotify account via PKCE in the Data Hub.');
+          return;
+        }
+        try {
+          const live = new LiveSpotifyBackend(auth.accessToken);
+          backendRef.current = live;
+          await syncFromBackend(live);
+          setDataMode('live');
+          pushToast('Live Spotify Account active.');
+        } catch (err) {
+          if (err instanceof SpotifyApiError && err.code === 'ALLOWLIST_403') {
+            setAuth((prev) => ({ ...prev, status: 'allowlist_blocked', errorMessage: err.message }));
+          }
+          pushToast(err instanceof Error ? err.message : 'Unable to reach Spotify API.');
+        }
+      }
+    },
+    [auth, navigate, pushToast, syncFromBackend],
+  );
+
+  const resetDemoStudio = useCallback(() => {
+    const fresh = buildDemoDataset();
+    backendRef.current = new DemoLocalBackend(fresh.profile, fresh.library, 'demo');
+    setProfile(fresh.profile);
+    setStreams(fresh.streams);
+    setLibrary(fresh.library);
+    setInferences(fresh.inferences);
+    setDataMode('demo');
+    setActionHistory([]);
+    void soundcheckDb.saveActionHistory([]);
+    pushToast('Demo Studio reset to clean deterministic seed.');
+  }, [pushToast]);
+
+  const importFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      setIsImporting(true);
+      setImportError(null);
+      try {
+        const parsed = await parseSpotifyExportFiles(files);
+        if (parsed.streams.length === 0 && parsed.library.likedTracks.length === 0) {
+          throw new Error(
+            'No recognized Spotify streaming history or library JSON records were found in the selected file(s).',
+          );
+        }
+        await soundcheckDb.saveExportVault({
+          streams: parsed.streams,
+          library: parsed.library,
+          inferences: parsed.inferences,
+          importSummary: parsed.summary,
+        });
+        setHasExportVault(true);
+        setImportSummary(parsed.summary);
+        const expProfile: UserProfile = {
+          accountId: 'local_export',
+          displayName: 'Local Export Tape',
+          externalUrl: 'https://open.spotify.com/',
+        };
+        backendRef.current = new DemoLocalBackend(expProfile, parsed.library, 'export');
+        setProfile(expProfile);
+        setStreams(parsed.streams);
+        setLibrary(parsed.library);
+        setInferences(parsed.inferences);
+        setDataMode('export');
+        pushToast(
+          `Imported ${parsed.summary.totalEventsKept.toLocaleString()} streams (PII stripped before saving).`,
+        );
+      } catch (err) {
+        setImportError(err instanceof Error ? err.message : 'Import failed.');
+      } finally {
+        setIsImporting(false);
+      }
+    },
+    [pushToast],
+  );
+
+  const purgeVault = useCallback(async () => {
+    await soundcheckDb.purgeAll();
+    setHasExportVault(false);
+    setImportSummary(null);
+    setActionHistory([]);
+    if (dataMode === 'export') {
+      resetDemoStudio();
+    } else {
+      pushToast('IndexedDB vault purged cleanly.');
+    }
+  }, [dataMode, pushToast, resetDemoStudio]);
+
+  const setClientId = useCallback((id: string) => {
+    saveClientId(id);
+    setAuth((prev) => ({ ...prev, clientId: id }));
+  }, []);
+
+  const disconnectLive = useCallback(() => {
+    clearStoredAuth();
+    setAuth((prev) => ({ status: 'disconnected', clientId: prev.clientId }));
+    if (dataMode === 'live') {
+      resetDemoStudio();
+    }
+    pushToast('Disconnected Spotify session.');
+  }, [dataMode, pushToast, resetDemoStudio]);
+
+  // Folders & Pinning
+  const createFolder = useCallback((name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    setFolders((prev) => {
+      const next = [...prev, { id: `fld_${Date.now()}`, name: clean, playlistIds: [] }];
+      void soundcheckDb.saveFolders(next);
+      return next;
+    });
+  }, []);
+
+  const togglePlaylistInFolder = useCallback((folderId: string, playlistId: string) => {
+    setFolders((prev) => {
+      const next = prev.map((f) => {
+        if (f.id !== folderId) return f;
+        const exists = f.playlistIds.includes(playlistId);
+        return {
+          ...f,
+          playlistIds: exists ? f.playlistIds.filter((id) => id !== playlistId) : [...f.playlistIds, playlistId],
+        };
+      });
+      void soundcheckDb.saveFolders(next);
+      return next;
+    });
+  }, []);
+
+  const togglePinPlaylist = useCallback((playlistId: string) => {
+    setPinnedPlaylistIds((prev) => {
+      const next = prev.includes(playlistId) ? prev.filter((id) => id !== playlistId) : [playlistId, ...prev];
+      void soundcheckDb.savePinned(next);
+      return next;
+    });
+  }, []);
+
+  // Universal Dry-Run Diff -> Snapshot -> Execute -> Undo pipeline
+  const requestMutation = useCallback(
+    (plan: DryRunPlan, execute: (backend: ISpotifyBackend) => Promise<void>) => {
+      setPendingMutation({ plan, execute });
+    },
+    [],
+  );
+
+  const cancelMutation = useCallback(() => {
+    if (!isMutating) setPendingMutation(null);
+  }, [isMutating]);
+
+  const confirmMutation = useCallback(async () => {
+    if (!pendingMutation || isMutating) return;
+    setIsMutating(true);
+    const backend = backendRef.current;
+    const beforeSnapshot = backend.captureSnapshot();
+    try {
+      await pendingMutation.execute(backend);
+      await syncFromBackend(backend);
+
+      const record: ActionRecord = {
+        id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: new Date().toISOString(),
+        title: pendingMutation.plan.title,
+        summary: pendingMutation.plan.summary,
+        actionType: pendingMutation.plan.actionType,
+        itemsAffected: pendingMutation.plan.diffs.length,
+        beforeSnapshot,
+        undone: false,
+      };
+      setActionHistory((prev) => {
+        const next = [record, ...prev].slice(0, 25);
+        void soundcheckDb.saveActionHistory(next);
+        return next;
+      });
+      setPendingMutation(null);
+      pushToast(`${record.title} applied.`, record.id);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Mutation failed.');
+    } finally {
+      setIsMutating(false);
+    }
+  }, [isMutating, pendingMutation, pushToast, syncFromBackend]);
+
+  const undoAction = useCallback(
+    async (actionId: string) => {
+      const target = actionHistory.find((a) => a.id === actionId);
+      if (!target || target.undone) return;
+      const backend = backendRef.current;
+      await backend.restoreSnapshot(target.beforeSnapshot);
+      await syncFromBackend(backend);
+      setActionHistory((prev) => {
+        const next = prev.map((a) => (a.id === actionId ? { ...a, undone: true } : a));
+        void soundcheckDb.saveActionHistory(next);
+        return next;
+      });
+      pushToast(`Restored snapshot before "${target.title}".`);
+    },
+    [actionHistory, pushToast, syncFromBackend],
+  );
+
+  const analytics = useMemo(
+    () => computeAnalytics(streams, library, dateRange, contentFilter),
+    [streams, library, dateRange, contentFilter],
+  );
+
+  const persona = useMemo(() => buildAudioPersona(analytics, profile), [analytics, profile]);
+
+  const startAudition = useCallback((item: AuditionItem) => {
+    setAuditionItem(item);
+    setAuditionPlaying(true);
+  }, []);
+
+  const toggleAuditionPlay = useCallback(() => {
+    setAuditionPlaying((p) => !p);
+  }, []);
+
+  const closeAudition = useCallback(() => {
+    setAuditionPlaying(false);
+    setAuditionItem(null);
+  }, []);
+
+  const value: SoundcheckContextValue = {
+    route,
+    navigate,
+    dataMode,
+    switchDataMode,
+    resetDemoStudio,
+    uxMode,
+    setUxMode,
+    theme,
+    setTheme,
+    dateRange,
+    setDateRange,
+    contentFilter,
+    setContentFilter,
+    profile,
+    streams,
+    library,
+    inferences,
+    importSummary,
+    hasExportVault,
+    isImporting,
+    importError,
+    importFiles,
+    purgeVault,
+    auth,
+    setClientId,
+    disconnectLive,
+    musicBrainzEnabled,
+    setMusicBrainzEnabled,
+    analytics,
+    persona,
+    folders,
+    pinnedPlaylistIds,
+    createFolder,
+    togglePlaylistInFolder,
+    togglePinPlaylist,
+    pendingMutation,
+    isMutating,
+    requestMutation,
+    confirmMutation,
+    cancelMutation,
+    actionHistory,
+    historyOpen,
+    setHistoryOpen,
+    undoAction,
+    activeEntity,
+    openEntity: setActiveEntity,
+    closeEntity: () => setActiveEntity(null),
+    auditionItem,
+    auditionPlaying,
+    startAudition,
+    toggleAuditionPlay,
+    closeAudition,
+    activeWizardId,
+    openWizard: setActiveWizardId,
+    closeWizard: () => setActiveWizardId(null),
+    toasts,
+    pushToast,
+  };
+
+  return <SoundcheckContext.Provider value={value}>{children}</SoundcheckContext.Provider>;
+};
+
+export function useSoundcheck(): SoundcheckContextValue {
+  const ctx = useContext(SoundcheckContext);
+  if (!ctx) throw new Error('useSoundcheck must be used inside SoundcheckProvider');
+  return ctx;
+}

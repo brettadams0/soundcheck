@@ -1,0 +1,81 @@
+import React from 'react';
+import { History, RotateCcw, X } from 'lucide-react';
+import { useSoundcheck } from '../store/SoundcheckContext';
+import { formatShortDate } from '../utils/format';
+
+export const ActionHistoryDrawer: React.FC = () => {
+  const { historyOpen, setHistoryOpen, actionHistory, undoAction } = useSoundcheck();
+  if (!historyOpen) return null;
+
+  return (
+    <div
+      className="overlay-backdrop drawer-align"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="history-drawer-title"
+      data-testid="action-history-drawer"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) setHistoryOpen(false);
+      }}
+    >
+      <div className="drawer-panel">
+        <div className="drawer-header">
+          <div>
+            <div className="section-label">Restore Snapshots</div>
+            <h2 id="history-drawer-title" className="card-title" style={{ marginTop: 4 }}>
+              Action History
+            </h2>
+            <p className="card-subtitle">Every library or playlist edit saves an instant rollback point.</p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon"
+            onClick={() => setHistoryOpen(false)}
+            aria-label="Close action history"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="drawer-body stack-md">
+          {actionHistory.length === 0 ? (
+            <div className="callout">
+              <History size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+              <p className="text-sm">
+                No edits applied yet. Run any cleanup wizard, playlist edit, or podcast sweep to create a snapshot here.
+              </p>
+            </div>
+          ) : (
+            actionHistory.map((action) => (
+              <div key={action.id} className="card card-compact stack-sm">
+                <div className="row-between">
+                  <strong className="text-sm">{action.title}</strong>
+                  <span className={`badge ${action.undone ? '' : 'badge-ok'}`}>
+                    {action.undone ? 'Restored' : `${action.itemsAffected} changes`}
+                  </span>
+                </div>
+                <p className="text-xs muted">{action.summary}</p>
+                <div className="row-between">
+                  <span className="font-mono text-xs muted">
+                    {formatShortDate(action.timestamp)} · {action.timestamp.slice(11, 16)} UTC
+                  </span>
+                  {!action.undone && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void undoAction(action.id)}
+                      data-testid={`undo-action-${action.id}`}
+                    >
+                      <RotateCcw size={13} />
+                      Undo &amp; Restore
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

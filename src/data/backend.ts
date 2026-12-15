@@ -1,0 +1,72 @@
+import type {
+  Album,
+  Artist,
+  Episode,
+  LibrarySnapshot,
+  Playlist,
+  PlaylistItem,
+  Show,
+  Track,
+  UserProfile,
+} from '../types/domain';
+
+export interface PlaybackState {
+  isPlaying: boolean;
+  itemTitle?: string;
+  itemSubtitle?: string;
+  progressMs?: number;
+  durationMs?: number;
+}
+
+/**
+ * Shared 23-method Spotify backend contract implemented identically by DemoLocalBackend and LiveSpotifyBackend.
+ * Strictly aligned with December 2026 Spotify Web API Personal Tier active endpoints.
+ */
+export interface ISpotifyBackend {
+  readonly mode: 'demo' | 'export' | 'live';
+
+  // 1. Profile
+  getProfile(): Promise<UserProfile>;
+
+  // 2–4. Liked Tracks (Unified Library)
+  getLikedTracks(): Promise<Track[]>;
+  saveTracks(uris: string[]): Promise<void>;
+  removeTracks(uris: string[]): Promise<void>;
+
+  // 5–14. Playlists (2026 /playlists/{id}/items & /me/playlists)
+  getPlaylists(): Promise<Playlist[]>;
+  getPlaylistItems(playlistId: string): Promise<PlaylistItem[]>;
+  createPlaylist(input: { name: string; description?: string; isPublic?: boolean }): Promise<Playlist>;
+  updatePlaylistDetails(playlistId: string, input: { name?: string; description?: string; isPublic?: boolean }): Promise<void>;
+  addPlaylistItems(playlistId: string, uris: string[], position?: number): Promise<void>;
+  removePlaylistItems(playlistId: string, uris: string[], positions?: number[]): Promise<void>;
+  reorderPlaylistItems(playlistId: string, rangeStart: number, insertBefore: number, rangeLength?: number): Promise<void>;
+  replacePlaylistItems(playlistId: string, uris: string[]): Promise<void>;
+  clonePlaylist(playlistId: string, newName: string): Promise<Playlist>;
+  deletePlaylist(playlistId: string): Promise<void>;
+
+  // 15. Cover Upload (<256KB JPEG)
+  uploadPlaylistCover(playlistId: string, jpegDataUrl: string): Promise<void>;
+
+  // 16–17. Saved Albums
+  getSavedAlbums(): Promise<Album[]>;
+  removeSavedAlbums(uris: string[]): Promise<void>;
+
+  // 18–19. Followed Artists
+  getFollowedArtists(): Promise<Artist[]>;
+  unfollowArtists(uris: string[]): Promise<void>;
+
+  // 20–21. Followed Shows & 22–23. Saved Episodes + Search/Playback/Snapshot
+  getFollowedShows(): Promise<Show[]>;
+  unfollowShows(uris: string[]): Promise<void>;
+  getSavedEpisodes(): Promise<Episode[]>;
+  removeSavedEpisodes(uris: string[]): Promise<void>;
+  saveEpisodes(uris: string[]): Promise<void>;
+  searchCatalog(query: string, types?: ('track' | 'episode' | 'artist' | 'show')[]): Promise<{
+    tracks: Track[];
+    episodes: Episode[];
+  }>;
+  getPlaybackState(): Promise<PlaybackState | null>;
+  captureSnapshot(): LibrarySnapshot;
+  restoreSnapshot(snapshot: LibrarySnapshot): Promise<void>;
+}

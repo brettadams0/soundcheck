@@ -1,0 +1,193 @@
+/* Visualization & Share Artifact Styles */
+
+.chart-box {
+  position: relative;
+  width: 100%;
+}
+
+.chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.legend-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+
+.chart-tooltip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 20;
+  background: var(--ink-primary);
+  color: var(--ink-inverse);
+  padding: 6px 10px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  white-space: nowrap;
+  box-shadow: var(--shadow-elevated);
+}
+
+/* Split Bar (Music vs Podcast) */
+.split-bar {
+  display: flex;
+  height: 12px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--bg-surface-sunk);
+  gap: 2px;
+}
+
+.split-bar-music {
+  background: var(--accent-music);
+}
+
+.split-bar-podcast {
+  background: var(--accent-podcast);
+}
+
+/* Iceberg Tiers */
+.iceberg-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.iceberg-tier {
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.iceberg-tier-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.iceberg-artists {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.iceberg-artist-btn {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  border-radius: var(--radius-xs);
+  padding: 4px 9px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.iceberg-artist-btn:hover {
+  border-color: var(--accent-music);
+  color: var(--accent-music);
+}
+
+/* Share Studio Preview Stage */
+.share-stage {
+  background: var(--bg-surface-sunk);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 460px;
+}
+
+.share-svg-wrap {
+  width: 100%;
+  max-width: 440px;
+  box-shadow: var(--shadow-elevated);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+/* Mini-Wrapped Story Deck */
+.story-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: var(--space-8) var(--space-6);
+  min-height: 330px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-5);
+}
+
+.story-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.story-dot {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-subtle);
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+}
+
+.story-dot.active {
+  background: var(--accent-music);
+}
+
+/* Health Ring */
+.health-score {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 3px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 0.92rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.health-score.good {
+  border-color: var(--status-ok);
+  color: var(--status-ok);
+}
+
+.health-score.mid {
+  border-color: var(--accent-brass);
+  color: var(--accent-brass);
+}
+
+.health-score.low {
+  border-color: var(--status-danger);
+  color: var(--status-danger);
+}
