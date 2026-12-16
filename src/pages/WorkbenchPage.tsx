@@ -48,6 +48,8 @@ export const WorkbenchPage: React.FC = () => {
     library,
     streams,
     analytics,
+    dataMode,
+    loadPlaylistItems,
     uxMode,
     setUxMode,
     folders,
@@ -64,6 +66,7 @@ export const WorkbenchPage: React.FC = () => {
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>(
     () => library.playlists[0]?.id ?? '',
   );
+  const [loadingPlId, setLoadingPlId] = useState<string | null>(null);
   const [activeFolderFilter, setActiveFolderFilter] = useState<string>('all');
   const [newFolderName, setNewFolderName] = useState('');
   const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -393,12 +396,9 @@ export const WorkbenchPage: React.FC = () => {
     <div className="stack-lg">
       <header className="page-header">
         <div>
-          <div className="page-kicker">
-            Unified Library &amp; Playlist Management Studio · {uxMode === 'power' ? 'Power Mode' : 'Guided Mode'}
-          </div>
           <h1 className="page-title">Music &amp; Playlist Workbench</h1>
           <p className="page-subtitle">
-            Curate, deduplicate, prune stale cuts, run Fisher-Yates artist-spread shuffles, build smart rules, diff playlists, and bridge tracks — always previewed with Dry-Run Diff + 1-click Undo.
+            Reorder and deduplicate playlists, prune stale liked songs, shuffle with artist spacing, and build rule-based mixes — always previewed with a dry-run diff and undo snapshot.
           </p>
         </div>
         <div className="page-actions">
@@ -515,7 +515,13 @@ export const WorkbenchPage: React.FC = () => {
                     background: isSelected ? 'var(--bg-surface-sunk)' : undefined,
                     borderRadius: 6,
                   }}
-                  onClick={() => setSelectedPlaylistId(pl.id)}
+                  onClick={() => {
+                    setSelectedPlaylistId(pl.id);
+                    if (dataMode === 'live' && pl.items.length === 0) {
+                      setLoadingPlId(pl.id);
+                      void loadPlaylistItems(pl.id).finally(() => setLoadingPlId(null));
+                    }
+                  }}
                   data-testid={`playlist-item-${pl.id}`}
                 >
                   <div className="min-w-0 flex-1">
@@ -679,6 +685,9 @@ export const WorkbenchPage: React.FC = () => {
 
               {/* Track / Episode list with drag & keyboard reorder */}
               <div className="data-list">
+                {loadingPlId === selectedPlaylist.id && sortedItems.length === 0 && (
+                  <p className="text-sm muted" style={{ padding: '12px 4px' }}>Loading playlist tracks from Spotify…</p>
+                )}
                 {sortedItems.map((item, idx) => {
                   const title = item.track?.name ?? item.episode?.name ?? item.uri;
                   const sub = item.track
@@ -687,6 +696,7 @@ export const WorkbenchPage: React.FC = () => {
                       ? `${item.episode.showName} · Podcast Episode`
                       : 'Local / Unknown';
                   const dur = item.track?.durationMs ?? item.episode?.durationMs ?? 0;
+                  const artUrl = item.track?.imageUrl ?? item.episode?.imageUrl;
                   return (
                     <div
                       key={`${item.uid}_${idx}`}
@@ -706,6 +716,7 @@ export const WorkbenchPage: React.FC = () => {
                         <SleeveArt
                           seed={item.track?.id ?? item.episode?.id ?? item.uri}
                           label={title}
+                          imageUrl={artUrl}
                           kind={item.itemType === 'episode' ? 'podcast' : 'music'}
                           size={36}
                         />
@@ -749,6 +760,7 @@ export const WorkbenchPage: React.FC = () => {
                               durationMs: dur,
                               spotifyUrl: item.track?.spotifyUrl ?? item.episode?.spotifyUrl ?? 'https://open.spotify.com/',
                               seed: item.uri,
+                              imageUrl: artUrl,
                             })
                           }
                         >
@@ -1132,10 +1144,9 @@ export const WorkbenchPage: React.FC = () => {
             <section className="card stack-md">
               <div className="row-between">
                 <div>
-                  <div className="section-label">2026 Resilient Matcher · Zero Deprecated /recommendations</div>
                   <h2 className="card-title">Perfect Fit for “{selectedPlaylist.name}”</h2>
                   <p className="card-subtitle">
-                    Ranked 0–100% by shared genre taxonomy, release era, sonic profile alignment, and personal completion affinity.
+                    Ranked 0–100% by shared genre taxonomy, release era, sonic profile, and completion rate.
                   </p>
                 </div>
               </div>
@@ -1144,7 +1155,7 @@ export const WorkbenchPage: React.FC = () => {
                   <div key={rec.item.id} className="data-row">
                     <div className="row min-w-0 flex-1">
                       <span className="badge badge-ok">{rec.fitScore}% Fit</span>
-                      <SleeveArt seed={rec.item.id} label={rec.item.name} size={40} />
+                      <SleeveArt seed={rec.item.id} label={rec.item.name} imageUrl={rec.item.imageUrl} size={40} />
                       <div className="min-w-0">
                         <div className="truncate" style={{ fontWeight: 600 }}>{rec.item.name}</div>
                         <div className="text-xs muted">{rec.item.artistNames.join(', ')} · {rec.item.albumName}</div>

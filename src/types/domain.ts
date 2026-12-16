@@ -8,6 +8,7 @@ export type RoutePath = '/' | '/analytics' | '/workbench' | '/podcasts' | '/shar
 export interface UserProfile {
   accountId: string;
   displayName: string;
+  avatarUrl?: string;
   country?: string;
   product?: string;
   externalUrl?: string;
@@ -251,6 +252,7 @@ export interface AuditionItem {
   durationMs: number;
   spotifyUrl: string;
   seed: string;
+  imageUrl?: string;
 }
 
 export interface AuthState {
@@ -261,3 +263,26 @@ export interface AuthState {
   expiresAt?: number;
   errorMessage?: string;
 }
+
+export type LiveTopRange = 'short_term' | 'medium_term' | 'long_term';
+
+export interface LiveRecentPlay {
+  playedAt: string;
+  track: Track;
+}
+
+export interface LiveAnalyticsData {
+  recentlyPlayed: LiveRecentPlay[];
+  topTracks: Record<LiveTopRange, Track[]>;
+  topArtists: Record<LiveTopRange, Artist[]>;
+  fetchedAt: string;
+}
+
+export interface LiveSyncProgress {
+  stage: string;
+  completedSteps: number;
+  totalSteps: number;
+  itemsLoaded: number;
+}
+
+export type LiveAnalyticsScope = 'live_api' | 'hybrid_export';

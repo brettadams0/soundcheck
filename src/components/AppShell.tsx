@@ -1,11 +1,13 @@
 import React from 'react';
 import {
+  ArrowLeft,
   BarChart3,
   Database,
-  Disc3,
   Headphones,
   History,
   Home,
+  LogIn,
+  LogOut,
   Moon,
   Share2,
   SlidersHorizontal,
@@ -24,15 +26,29 @@ const NAV_ITEMS: { path: RoutePath; label: string; short: string; icon: React.FC
   { path: '/analytics', label: 'Analytics', short: 'Stats', icon: BarChart3, accent: 'music' },
   { path: '/workbench', label: 'Workbench', short: 'Music', icon: SlidersHorizontal, accent: 'music' },
   { path: '/podcasts', label: 'Podcasts', short: 'Pods', icon: Headphones, accent: 'podcast' },
-  { path: '/share', label: 'Share Studio', short: 'Share', icon: Share2 },
-  { path: '/data', label: 'Data & Connect', short: 'Data', icon: Database },
+  { path: '/share', label: 'Share', short: 'Share', icon: Share2 },
+  { path: '/data', label: 'Data', short: 'Data', icon: Database },
 ];
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'SP';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0]}${parts[1]![0]}`.toUpperCase();
+}
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     route,
     navigate,
     dataMode,
+    profile,
+    auth,
+    hasConfiguredClientId,
+    signInWithSpotify,
+    disconnectLive,
+    isSyncingLive,
+    syncProgress,
     uxMode,
     setUxMode,
     theme,
@@ -45,6 +61,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   } = useSoundcheck();
 
   const activeUndoCount = actionHistory.filter((a) => !a.undone).length;
+  const isLiveSignedIn = dataMode === 'live' && auth.status === 'connected';
+  const syncPct = syncProgress
+    ? Math.min(100, Math.round((syncProgress.completedSteps / Math.max(1, syncProgress.totalSteps)) * 100))
+    : 0;
 
   return (
     <div className={`app-shell ${auditionItem ? 'has-audition' : ''}`}>
@@ -54,22 +74,35 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
       <header className="top-header">
         <div className="top-header-inner">
-          <a
-            href="#/"
-            className="brand-lockup"
-            onClick={(e) => {
-              e.preventDefault();
-              navigate('/');
-            }}
-          >
-            <span className="brand-mark" aria-hidden="true">
-              <Disc3 size={18} color="#F0643C" />
-            </span>
-            <span>
+          <div className="brand-group">
+            <a
+              href="https://brettadams.ca/"
+              className="site-back-link"
+              title="Back to brettadams.ca"
+              data-testid="back-to-site-link"
+            >
+              <ArrowLeft size={12} />
+              brettadams.ca
+            </a>
+
+            <a
+              href="#/"
+              className="brand-lockup"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/');
+              }}
+            >
+              <span className="brand-mark" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                  <rect x="2" y="8" width="2.6" height="6" rx="1" fill="#F06A42" />
+                  <rect x="6.7" y="3" width="2.6" height="11" rx="1" fill="var(--ink-inverse)" />
+                  <rect x="11.4" y="5.5" width="2.6" height="8.5" rx="1" fill="#52B7B3" />
+                </svg>
+              </span>
               <span className="brand-name">Soundcheck</span>
-              <span className="brand-tag">Listening Tape Studio</span>
-            </span>
-          </a>
+            </a>
+          </div>
 
           <nav className="primary-nav" aria-label="Primary navigation">
             {NAV_ITEMS.map((item) => {
@@ -95,20 +128,71 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </nav>
 
           <div className="header-controls">
-            <button
-              type="button"
-              className="mode-indicator"
-              onClick={() => navigate('/data')}
-              title="Switch Data Mode (Demo Studio / Local Export / Live Spotify)"
-              data-testid="data-mode-pill"
-            >
-              <span className={`mode-dot ${dataMode}`} aria-hidden="true" />
-              <span className="mode-indicator-label">
-                {dataMode === 'demo' ? 'Demo Tape' : dataMode === 'export' ? 'Local Export' : 'Live Spotify'}
-              </span>
-            </button>
+            {isLiveSignedIn ? (
+              <>
+                <button
+                  type="button"
+                  className="mode-indicator"
+                  onClick={() => navigate('/data')}
+                  title={`Signed in as ${profile.displayName}`}
+                  data-testid="data-mode-pill"
+                >
+                  <span className="mode-dot live" aria-hidden="true" />
+                  {profile.avatarUrl ? (
+                    <img
+                      src={profile.avatarUrl}
+                      alt=""
+                      className="user-avatar-chip"
+                      crossOrigin="anonymous"
+                    />
+                  ) : (
+                    <span className="user-initials-chip" aria-hidden="true">
+                      {getInitials(profile.displayName)}
+                    </span>
+                  )}
+                  <span className="mode-indicator-label">{profile.displayName}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon"
+                  onClick={disconnectLive}
+                  aria-label="Sign out of Spotify"
+                  title="Sign out"
+                  data-testid="header-signout-btn"
+                >
+                  <LogOut size={15} />
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="mode-indicator"
+                  onClick={() => navigate('/data')}
+                  title="Switch data source (Sample data, Local export, or Live Spotify)"
+                  data-testid="data-mode-pill"
+                >
+                  <span className={`mode-dot ${dataMode}`} aria-hidden="true" />
+                  <span className="mode-indicator-label">
+                    {dataMode === 'demo' ? 'Sample data' : dataMode === 'export' ? 'Local export' : 'Live Spotify'}
+                  </span>
+                </button>
 
-            <div className="speed-toggle" role="group" aria-label="Experience mode">
+                {hasConfiguredClientId && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-spotify"
+                    onClick={() => void signInWithSpotify()}
+                    data-testid="header-signin-btn"
+                  >
+                    <LogIn size={14} />
+                    <span className="header-signin-label">Sign in with Spotify</span>
+                  </button>
+                )}
+              </>
+            )}
+
+            <div className="speed-toggle" role="group" aria-label="Interface density">
               <button
                 type="button"
                 className={`speed-btn ${uxMode === 'guided' ? 'active' : ''}`}
@@ -136,7 +220,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               aria-label="Open action history and undo snapshots"
               data-testid="history-btn"
             >
-              <History size={15} />
+              <History size={14} />
               <span className="font-mono">{activeUndoCount}</span>
             </button>
 
@@ -144,15 +228,36 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               type="button"
               className="btn btn-icon"
               onClick={() => setTheme(theme === 'paper' ? 'tape' : 'paper')}
-              aria-label={theme === 'paper' ? 'Switch to Studio Tape dark theme' : 'Switch to Liner Paper light theme'}
-              title={theme === 'paper' ? 'Studio Tape (Dark)' : 'Liner Paper (Light)'}
+              aria-label={theme === 'paper' ? 'Switch to dark theme' : 'Switch to light theme'}
+              title={theme === 'paper' ? 'Dark theme (Studio Tape)' : 'Light theme (Liner Paper)'}
               data-testid="theme-toggle-btn"
             >
-              {theme === 'paper' ? <Moon size={16} /> : <Sun size={16} />}
+              {theme === 'paper' ? <Moon size={15} /> : <Sun size={15} />}
             </button>
           </div>
         </div>
       </header>
+
+      {isSyncingLive && syncProgress && (
+        <div className="sync-ribbon" role="status" aria-live="polite" data-testid="live-sync-ribbon">
+          <div className="sync-ribbon-inner">
+            <div className="row" style={{ gap: 10 }}>
+              <span className="eq-bars is-playing" style={{ color: 'var(--status-ok)' }} aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+              <span>{syncProgress.stage}</span>
+            </div>
+            <div className="row" style={{ gap: 10, minWidth: 160 }}>
+              <div className="progress-track flex-1" style={{ width: 120 }}>
+                <div className="progress-fill ok" style={{ width: `${syncPct}%` }} />
+              </div>
+              <span className="font-mono text-xs muted">{syncPct}%</span>
+            </div>
+          </div>
+        </div>
+      )}
 
       <main id="main-content" className="main-content">
         {children}
@@ -161,15 +266,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       <footer className="app-footer">
         <div className="app-footer-inner">
           <div className="row-wrap">
-            <span>Soundcheck — Your Spotify listening tape, decoded, curated, and cleaned.</span>
-            <span className="badge">100% Client-Side</span>
+            <span>Soundcheck · Client-side Spotify analytics and library tools</span>
+            <span className="badge">Browser-local</span>
           </div>
           <div className="footer-links">
-            <a href="https://open.spotify.com/" target="_blank" rel="noopener noreferrer">
-              Open in Spotify
+            <a href="https://brettadams.ca/">← brettadams.ca</a>
+            <a href="https://github.com/brettadams0/soundcheck" target="_blank" rel="noopener noreferrer">
+              Source
             </a>
-            <a href="https://brettadams.ca/" target="_blank" rel="noopener noreferrer">
-              brettadams.ca
+            <a href="https://open.spotify.com/" target="_blank" rel="noopener noreferrer">
+              Spotify
             </a>
             <span>Not affiliated with Spotify AB.</span>
           </div>

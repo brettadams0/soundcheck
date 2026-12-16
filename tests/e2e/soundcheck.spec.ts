@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 
 test.describe('Soundcheck Opaque-Box E2E Suite', () => {
-  test('boots instantly in Demo Studio with zero errors, supports dual themes, Two-Speed UX, and reduced motion', async ({ page }) => {
+  test('boots cleanly with zero errors, supports dual themes, Two-Speed UX, brettadams.ca navigation, and reduced motion', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(err.message));
     page.on('console', (msg) => {
@@ -12,7 +12,9 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('#/');
 
-    await expect(page.getByRole('heading', { level: 1 })).toContainText('listening tape');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('Soundcheck');
+    await expect(page.getByTestId('home-signin-spotify-btn')).toBeVisible();
+    await expect(page.locator('a[href="https://brettadams.ca/"]').first()).toBeAttached();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'paper');
 
     // Toggle to Studio Tape dark theme and Power Mode, verify persistence across reload
@@ -39,7 +41,7 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     expect(errors).toEqual([]);
   });
 
-  test('executes Guided 3-Step Quick Action Wizard -> Dry-Run Diff -> Apply -> 1-Click Undo Restore', async ({ page }) => {
+  test('executes Guided Quick Action -> Dry-Run Diff -> Apply -> 1-Click Undo Restore', async ({ page }) => {
     await page.goto('#/');
 
     // Launch Deduplicate wizard
@@ -64,9 +66,9 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await expect(page.getByText('Restored', { exact: true }).first()).toBeVisible();
   });
 
-  test('navigates Analytics Studio, tests rankings, filters, Entity Detail Drawer, and Audition Bar', async ({ page }) => {
+  test('navigates Analytics, tests rankings, filters, Entity Detail Drawer, and Audition Bar', async ({ page }) => {
     await page.goto('#/analytics');
-    await expect(page.getByRole('heading', { name: 'Listening Analytics Studio' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Listening Analytics' })).toBeVisible();
 
     // Switch time range and content filter
     await page.getByTestId('range-1y').click();
@@ -142,7 +144,7 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
 
   test('operates Share Studio (Persona Critique, 5 Templates, Story Deck, Taste Code Compatibility + Adversarial Input)', async ({ page }) => {
     await page.goto('#/share');
-    await expect(page.getByRole('heading', { name: /Personalization & Share Studio/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Share Studio/i })).toBeVisible();
 
     // Toggle Friendly Liner-Note Critique
     await page.getByTestId('toggle-critique-btn').click();
@@ -169,9 +171,11 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await expect(page.getByText(/Invalid Taste Code format/i)).toBeVisible();
   });
 
-  test('imports real Spotify ZIP in Data Hub, strips PII, switches to Export Mode, and purges vault cleanly', async ({ page }) => {
+  test('imports real Spotify ZIP in Data Hub, strips PII, switches to Export Mode, checks BYO disclosure, and purges vault cleanly', async ({ page }) => {
     await page.goto('#/data');
-    await expect(page.getByRole('heading', { name: /Data Hub/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Data & Spotify Connection/i })).toBeVisible();
+    await expect(page.getByTestId('byo-client-disclosure')).toBeVisible();
+    await expect(page.getByTestId('pkce-connect-btn')).toBeVisible();
 
     const sampleExportJson = JSON.stringify([
       {
@@ -213,11 +217,11 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await expect(page.getByTestId('import-summary-card')).toBeVisible();
     await expect(page.getByTestId('import-summary-card')).toContainText('2 streams kept');
     await expect(page.getByTestId('import-summary-card')).toContainText('3 fields');
-    await expect(page.getByTestId('data-mode-pill')).toContainText(/Local Export/i);
+    await expect(page.getByTestId('data-mode-pill')).toContainText(/Local export/i);
 
-    // Purge IndexedDB vault and confirm clean reset back to Demo
+    // Purge IndexedDB vault and confirm clean reset back to Sample data
     await page.getByTestId('purge-vault-btn').click();
-    await expect(page.getByTestId('data-mode-pill')).toContainText(/Demo Tape/i);
+    await expect(page.getByTestId('data-mode-pill')).toContainText(/Sample data/i);
   });
 
   test('verifies keyboard navigation (Escape closing modals/drawers), aria-live toasts, and Guided vs Power disclosure', async ({ page }) => {

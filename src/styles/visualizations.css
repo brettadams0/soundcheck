@@ -1,4 +1,4 @@
-/* Visualization, Animation & Share Artifact Styles */
+/* Visualization, Motion & Share Artifact Styles */
 
 .chart-box {
   position: relative;
@@ -13,7 +13,10 @@
 }
 
 .chart-interactive-wedge path,
-.chart-interactive-band,
+.chart-interactive-band {
+  transition: opacity var(--dur-fast) var(--ease-out), stroke var(--dur-fast) var(--ease-out), d var(--dur-slow) var(--ease-out);
+}
+
 .radar-polygon {
   transition: opacity var(--dur-fast) var(--ease-out), stroke var(--dur-fast) var(--ease-out);
 }
@@ -71,14 +74,14 @@
   box-shadow: var(--shadow-elevated);
 }
 
-/* Plain-English Editorial Caption ("What this means for you") */
+/* Plain-English Chart Note */
 .editorial-caption {
   padding: 10px 13px;
-  border-left: 3px solid var(--accent-brass);
+  border-left: 2px solid var(--accent-brand);
   background: var(--bg-canvas);
   border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
   font-size: 0.82rem;
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--ink-secondary);
 }
 
@@ -89,7 +92,7 @@
 /* Split Bar (Music vs Podcast) */
 .split-bar {
   display: flex;
-  height: 12px;
+  height: 10px;
   border-radius: var(--radius-pill);
   overflow: hidden;
   background: var(--bg-surface-sunk);
@@ -98,27 +101,12 @@
 
 .split-bar-music {
   background: var(--accent-music);
-  transition: width 520ms var(--ease-out);
-  transform-origin: left center;
-  animation: barGrowX 520ms var(--ease-out);
+  transition: width var(--dur-slow) var(--ease-out);
 }
 
 .split-bar-podcast {
   background: var(--accent-podcast);
-  transition: width 520ms var(--ease-out);
-  transform-origin: right center;
-  animation: barGrowX 520ms var(--ease-out);
-}
-
-@keyframes barGrowX {
-  from {
-    transform: scaleX(0.15);
-    opacity: 0.6;
-  }
-  to {
-    transform: scaleX(1);
-    opacity: 1;
-  }
+  transition: width var(--dur-slow) var(--ease-out);
 }
 
 /* Iceberg Tiers */
@@ -144,8 +132,7 @@
   gap: 8px;
   font-family: var(--font-mono);
   font-size: 0.72rem;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  color: var(--ink-secondary);
 }
 
 .iceberg-artists {
@@ -163,13 +150,12 @@
   font-size: 0.8rem;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+  transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
 }
 
 .iceberg-artist-btn:hover {
-  border-color: var(--accent-music);
-  color: var(--accent-music);
-  transform: translateY(-1px);
+  border-color: var(--accent-brand);
+  color: var(--accent-brand);
 }
 
 /* Share Studio Preview Stage */
@@ -211,8 +197,8 @@
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  padding: var(--space-8) var(--space-6);
-  min-height: 330px;
+  padding: var(--space-6);
+  min-height: 310px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -221,17 +207,17 @@
 }
 
 .story-slide-body.dir-next {
-  animation: storySlideNext 260ms var(--ease-out);
+  animation: storySlideNext var(--dur-base) var(--ease-out);
 }
 
 .story-slide-body.dir-prev {
-  animation: storySlidePrev 260ms var(--ease-out);
+  animation: storySlidePrev var(--dur-base) var(--ease-out);
 }
 
 @keyframes storySlideNext {
   from {
     opacity: 0;
-    transform: translateX(16px);
+    transform: translateX(12px);
   }
   to {
     opacity: 1;
@@ -242,7 +228,7 @@
 @keyframes storySlidePrev {
   from {
     opacity: 0;
-    transform: translateX(-16px);
+    transform: translateX(-12px);
   }
   to {
     opacity: 1;
@@ -280,7 +266,7 @@
 }
 
 .health-ring-progress {
-  transition: stroke-dashoffset 680ms var(--ease-out);
+  transition: stroke-dashoffset var(--dur-slow) var(--ease-out);
 }
 
 .health-ring-value {
@@ -300,35 +286,5 @@
 }
 
 .health-ring.low .health-ring-value {
-  color: var(--status-danger);
-}
-
-/* Legacy fallback class kept for compatibility */
-.health-score {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  border: 3px solid var(--border-strong);
-  font-family: var(--font-mono);
-  font-size: 0.92rem;
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.health-score.good {
-  border-color: var(--status-ok);
-  color: var(--status-ok);
-}
-
-.health-score.mid {
-  border-color: var(--accent-brass);
-  color: var(--accent-brass);
-}
-
-.health-score.low {
-  border-color: var(--status-danger);
   color: var(--status-danger);
 }

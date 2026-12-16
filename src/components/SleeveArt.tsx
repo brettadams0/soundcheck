@@ -31,6 +31,7 @@ export const SleeveArt: React.FC<SleeveArtProps> = ({
         alt=""
         width={size}
         height={size}
+        crossOrigin={imageUrl ? 'anonymous' : undefined}
         loading={imageUrl ? 'lazy' : 'eager'}
         onError={(e) => {
           if (e.currentTarget.src !== fallback) {

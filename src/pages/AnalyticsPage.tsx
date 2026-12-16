@@ -6,6 +6,7 @@ import {
   Play,
   Search,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import type { ContentFilter, DateRangeKey } from '../types/domain';
@@ -29,6 +30,10 @@ export const AnalyticsPage: React.FC = () => {
   const {
     analytics,
     streams,
+    dataMode,
+    hasExportVault,
+    liveAnalyticsScope,
+    setLiveAnalyticsScope,
     dateRange,
     setDateRange,
     contentFilter,
@@ -36,12 +41,15 @@ export const AnalyticsPage: React.FC = () => {
     openEntity,
     startAudition,
     requestMutation,
+    navigate,
   } = useSoundcheck();
 
   const [rankingTab, setRankingTab] = useState<RankingTab>('tracks');
   const [sortMetric, setSortMetric] = useState<'minutes' | 'streams'>('minutes');
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyType, setHistoryType] = useState<'all' | 'music' | 'podcast'>('all');
+
+  const isLiveApiOnly = dataMode === 'live' && liveAnalyticsScope === 'live_api';
 
   const activeRankings = useMemo(() => {
     const raw =
@@ -56,10 +64,13 @@ export const AnalyticsPage: React.FC = () => {
               : rankingTab === 'shows'
                 ? analytics.topShows
                 : analytics.topEpisodes;
+    if (isLiveApiOnly && (rankingTab === 'tracks' || rankingTab === 'artists')) {
+      return raw;
+    }
     return [...raw].sort((a, b) =>
       sortMetric === 'minutes' ? b.minutes - a.minutes : b.streams - a.streams,
     );
-  }, [analytics, rankingTab, sortMetric]);
+  }, [analytics, isLiveApiOnly, rankingTab, sortMetric]);
 
   const filteredHistory = useMemo(() => {
     const q = historyQuery.trim().toLowerCase();
@@ -71,14 +82,27 @@ export const AnalyticsPage: React.FC = () => {
     });
   }, [streams, historyQuery, historyType]);
 
+  const rangeOptions: { key: DateRangeKey; label: string }[] = isLiveApiOnly
+    ? [
+        { key: '30d', label: '4 weeks' },
+        { key: '6m', label: '6 months' },
+        { key: 'all', label: 'All time' },
+      ]
+    : [
+        { key: '30d', label: '30d' },
+        { key: '6m', label: '6m' },
+        { key: '1y', label: '1y' },
+        { key: 'all', label: 'All time' },
+      ];
+
   const handleSaveTopAsPlaylist = () => {
     const uriItems = activeRankings.filter((r) => r.uri.startsWith('spotify:track:') || r.uri.startsWith('spotify:episode:'));
     if (uriItems.length === 0) return;
-    const plName = `Top ${rankingTab === 'episodes' ? 'Episodes' : 'Tracks'} (${dateRange.toUpperCase()} · ${sortMetric})`;
+    const plName = `Top ${rankingTab === 'episodes' ? 'Episodes' : 'Tracks'} (${dateRange.toUpperCase()})`;
     requestMutation(
       {
         title: `Save "${plName}"`,
-        summary: `Create a new playlist containing your top ${uriItems.length} ${rankingTab} ranked by ${sortMetric}.`,
+        summary: `Create a new playlist containing your top ${Math.min(20, uriItems.length)} ${rankingTab}.`,
         targetName: plName,
         warnings: [],
         actionType: 'save_top_playlist',
@@ -92,7 +116,7 @@ export const AnalyticsPage: React.FC = () => {
       async (backend) => {
         const pl = await backend.createPlaylist({
           name: plName,
-          description: `Generated from Soundcheck Analytics (${dateRange}, ranked by ${sortMetric}).`,
+          description: `Generated from Soundcheck Analytics (${dateRange}).`,
         });
         await backend.addPlaylistItems(
           pl.id,
@@ -107,7 +131,7 @@ export const AnalyticsPage: React.FC = () => {
     if (targets.length === 0) return;
     requestMutation(
       {
-        title: 'Remove Most Skipped Yet Liked Tracks',
+        title: 'Remove most skipped liked tracks',
         summary: `Unlike ${targets.length} tracks that you skip more than 35% of the time.`,
         targetName: 'Liked Songs',
         warnings: [],
@@ -129,24 +153,23 @@ export const AnalyticsPage: React.FC = () => {
     <div className="stack-lg">
       <header className="page-header">
         <div>
-          <div className="page-kicker">Listening Forensics · Music &amp; Podcast Analytics</div>
-          <h1 className="page-title">Listening Analytics Studio</h1>
+          <h1 className="page-title">Listening Analytics</h1>
           <p className="page-subtitle">
-            Rankings with period-over-period deltas, 24-hour polar clock, 52-week calendar heatmap, skip forensics, resilient 6-axis sonic radar, obscurity iceberg, and podcast burn-down.
+            Top rankings, diurnal listening clock, 52-week calendar, skip patterns, sonic profile, obscurity iceberg, and podcast completion.
           </p>
         </div>
 
         <div className="page-actions">
           <div className="tabs" role="group" aria-label="Date range">
-            {(['30d', '6m', '1y', 'all'] as DateRangeKey[]).map((r) => (
+            {rangeOptions.map((opt) => (
               <button
-                key={r}
+                key={opt.key}
                 type="button"
-                className={`tab-btn ${dateRange === r ? 'active' : ''}`}
-                onClick={() => setDateRange(r)}
-                data-testid={`range-${r}`}
+                className={`tab-btn ${dateRange === opt.key || (isLiveApiOnly && opt.key === 'all' && dateRange === '1y') ? 'active' : ''}`}
+                onClick={() => setDateRange(opt.key)}
+                data-testid={`range-${opt.key}`}
               >
-                {r === 'all' ? 'All Time' : r.toUpperCase()}
+                {opt.label}
               </button>
             ))}
           </div>
@@ -160,24 +183,67 @@ export const AnalyticsPage: React.FC = () => {
                 onClick={() => setContentFilter(f)}
                 data-testid={`filter-${f}`}
               >
-                {f === 'all' ? 'All Audio' : f === 'music' ? 'Music' : 'Podcasts'}
+                {f === 'all' ? 'All' : f === 'music' ? 'Music' : 'Podcasts'}
               </button>
             ))}
           </div>
         </div>
       </header>
 
-      {/* KPI Strip + Music/Podcast Split */}
+      {/* Live API vs Hybrid Archive Scope Notice */}
+      {dataMode === 'live' && (
+        <div className="callout row-between row-wrap" data-testid="live-scope-banner">
+          <div className="stack-sm" style={{ gap: 2 }}>
+            <strong className="text-sm">
+              {liveAnalyticsScope === 'hybrid_export'
+                ? 'Hybrid mode: live Spotify library + full export archive'
+                : 'Live Spotify API snapshot (4 weeks, 6 months, all time + last 50 plays)'}
+            </strong>
+            <span className="text-xs muted">
+              {liveAnalyticsScope === 'hybrid_export'
+                ? 'Using your local Extended Streaming History for exact multi-year skip rates and calendar heatmaps.'
+                : 'Spotify’s live API exposes top charts and your last 50 plays. Drop an optional Spotify Export ZIP to unlock multi-year exact skip history and heatmaps.'}
+            </span>
+          </div>
+          <div className="row-wrap">
+            {hasExportVault ? (
+              <div className="tabs">
+                <button
+                  type="button"
+                  className={`tab-btn ${liveAnalyticsScope === 'live_api' ? 'active' : ''}`}
+                  onClick={() => void setLiveAnalyticsScope('live_api')}
+                >
+                  Live API
+                </button>
+                <button
+                  type="button"
+                  className={`tab-btn ${liveAnalyticsScope === 'hybrid_export' ? 'active' : ''}`}
+                  onClick={() => void setLiveAnalyticsScope('hybrid_export')}
+                >
+                  Hybrid Archive
+                </button>
+              </div>
+            ) : (
+              <button type="button" className="btn btn-sm" onClick={() => navigate('/data')}>
+                <Upload size={13} />
+                Add Export ZIP
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* KPI Strip */}
       <section className="grid-4" aria-label="Key listening metrics">
         <div className="kpi-tile">
-          <span className="section-label">Total Listening</span>
+          <span className="section-label">Total listening</span>
           <span className="kpi-value">
             <AnimatedNumber value={analytics.totalMinutes} format={(n) => formatMinutesHuman(Math.round(n))} />
           </span>
-          <span className="kpi-meta">{formatNumber(analytics.totalStreams)} total streams</span>
+          <span className="kpi-meta">{formatNumber(analytics.totalStreams)} plays</span>
         </div>
         <div className="kpi-tile">
-          <span className="section-label">Music vs Podcasts</span>
+          <span className="section-label">Music / Podcasts</span>
           <span className="kpi-value">
             <AnimatedNumber value={analytics.musicSharePct} format={(n) => `${Math.round(n)}%`} /> /{' '}
             <AnimatedNumber value={analytics.podcastSharePct} format={(n) => `${Math.round(n)}%`} />
@@ -191,33 +257,37 @@ export const AnalyticsPage: React.FC = () => {
           </span>
         </div>
         <div className="kpi-tile">
-          <span className="section-label">Breadth &amp; Discovery</span>
+          <span className="section-label">Breadth</span>
           <span className="kpi-value">
             <AnimatedNumber value={analytics.uniqueArtists} format={(n) => `${Math.round(n)} artists`} />
           </span>
           <span className="kpi-meta">
-            {analytics.uniqueTracks} tracks · {analytics.uniqueShows} shows · {analytics.discovery.discoveryRatePct}% discovery
+            {analytics.uniqueTracks} tracks · {analytics.uniqueShows} shows
           </span>
         </div>
         <div className="kpi-tile">
-          <span className="section-label">Streaks &amp; Discipline</span>
+          <span className="section-label">Streaks &amp; completion</span>
           <span className="kpi-value">
             <AnimatedNumber value={analytics.streaks.longestDays} format={(n) => `${Math.round(n)}d max`} />
           </span>
           <span className="kpi-meta">
-            Current {analytics.streaks.currentDays}d · {analytics.completionRatePct}% completion · {analytics.skipRatePct}% skip
+            {analytics.completionRatePct}% completed · {analytics.skipRatePct}% skipped
           </span>
         </div>
       </section>
 
-      {/* Top Rankings Studio */}
+      {/* Top Charts */}
       <section className="card stack-md" aria-labelledby="rankings-heading">
         <div className="row-between" style={{ flexWrap: 'wrap' }}>
           <div>
-            <div className="section-label">Ranked Rotation · Period-over-Period Deltas</div>
-            <h2 id="rankings-heading" className="card-title" style={{ marginTop: 4 }}>
+            <h2 id="rankings-heading" className="card-title">
               Top Charts
             </h2>
+            <p className="card-subtitle">
+              {isLiveApiOnly && (rankingTab === 'tracks' || rankingTab === 'artists')
+                ? 'Ranked directly from your Spotify account for the selected period.'
+                : 'Click any row to inspect personal listening history and playlist appearances.'}
+            </p>
           </div>
 
           <div className="row-wrap">
@@ -237,22 +307,24 @@ export const AnalyticsPage: React.FC = () => {
               ))}
             </div>
 
-            <div className="tabs" role="group" aria-label="Ranking metric">
-              <button
-                type="button"
-                className={`tab-btn ${sortMetric === 'minutes' ? 'active' : ''}`}
-                onClick={() => setSortMetric('minutes')}
-              >
-                Minutes
-              </button>
-              <button
-                type="button"
-                className={`tab-btn ${sortMetric === 'streams' ? 'active' : ''}`}
-                onClick={() => setSortMetric('streams')}
-              >
-                Streams
-              </button>
-            </div>
+            {!(isLiveApiOnly && (rankingTab === 'tracks' || rankingTab === 'artists')) && (
+              <div className="tabs" role="group" aria-label="Ranking metric">
+                <button
+                  type="button"
+                  className={`tab-btn ${sortMetric === 'minutes' ? 'active' : ''}`}
+                  onClick={() => setSortMetric('minutes')}
+                >
+                  Minutes
+                </button>
+                <button
+                  type="button"
+                  className={`tab-btn ${sortMetric === 'streams' ? 'active' : ''}`}
+                  onClick={() => setSortMetric('streams')}
+                >
+                  Plays
+                </button>
+              </div>
+            )}
 
             {(rankingTab === 'tracks' || rankingTab === 'episodes') && (
               <button
@@ -262,7 +334,7 @@ export const AnalyticsPage: React.FC = () => {
                 data-testid="save-top-playlist-btn"
               >
                 <ListPlus size={14} />
-                Save as Playlist
+                Save as playlist
               </button>
             )}
           </div>
@@ -288,7 +360,13 @@ export const AnalyticsPage: React.FC = () => {
                     <span className="delta-flat">—</span>
                   )}
                 </span>
-                <SleeveArt seed={item.seed} label={item.name} kind={item.kind} size={40} />
+                <SleeveArt
+                  seed={item.seed}
+                  label={item.name}
+                  imageUrl={item.imageUrl}
+                  kind={item.kind}
+                  size={40}
+                />
                 <div className="min-w-0 flex-1">
                   <div className="truncate" style={{ fontWeight: 600 }}>{item.name}</div>
                   <div className="truncate text-xs muted">{item.subtitle}</div>
@@ -310,8 +388,13 @@ export const AnalyticsPage: React.FC = () => {
                         subtitle: item.subtitle,
                         type: rankingTab === 'episodes' ? 'episode' : 'track',
                         durationMs: 210_000,
-                        spotifyUrl: `https://open.spotify.com/`,
+                        spotifyUrl: item.uri.startsWith('spotify:track:')
+                          ? `https://open.spotify.com/track/${item.id}`
+                          : item.uri.startsWith('spotify:episode:')
+                            ? `https://open.spotify.com/episode/${item.id}`
+                            : 'https://open.spotify.com/',
                         seed: item.seed,
+                        imageUrl: item.imageUrl,
                       });
                     }}
                   >
@@ -332,12 +415,11 @@ export const AnalyticsPage: React.FC = () => {
         </div>
       </section>
 
-      {/* 24h Polar Clock + Streaks/Binge/Intro + Devices */}
+      {/* 24h Polar Clock + Streaks/Binge/Devices */}
       <section className="grid-2">
         <div className="card stack-md">
           <div>
-            <div className="section-label">Diurnal Rhythm · Chronotype</div>
-            <h2 className="card-title" style={{ marginTop: 4 }}>24-Hour Polar Listening Clock</h2>
+            <h2 className="card-title">24-hour listening clock</h2>
             <p className="card-subtitle">{analytics.chronotype.summary}</p>
           </div>
           <PolarClock
@@ -349,20 +431,20 @@ export const AnalyticsPage: React.FC = () => {
 
         <div className="card stack-md">
           <div>
-            <div className="section-label">Rituals &amp; Playback Hardware</div>
-            <h2 className="card-title" style={{ marginTop: 4 }}>Streaks, Binge Peak &amp; Devices</h2>
+            <h2 className="card-title">Streaks, peak day &amp; devices</h2>
+            <p className="card-subtitle">When and where your listening happens</p>
           </div>
 
           <div className="grid-2" style={{ gap: 10 }}>
             <div className="callout" style={{ flexDirection: 'column', gap: 4 }}>
-              <span className="section-label">Biggest Binge Day</span>
+              <span className="section-label">Biggest day</span>
               <strong className="font-mono">{analytics.streaks.bingeDay.minutes} min</strong>
               <span className="text-xs muted">
-                {analytics.streaks.bingeDay.date} · {analytics.streaks.bingeDay.streams} streams
+                {analytics.streaks.bingeDay.date} · {analytics.streaks.bingeDay.streams} plays
               </span>
             </div>
             <div className="callout" style={{ flexDirection: 'column', gap: 4 }}>
-              <span className="section-label">Intro Track of the Day</span>
+              <span className="section-label">First track of the day</span>
               <strong className="truncate" style={{ maxWidth: '100%' }}>
                 {analytics.streaks.introTrack?.name ?? '—'}
               </strong>
@@ -375,7 +457,7 @@ export const AnalyticsPage: React.FC = () => {
           </div>
 
           <div className="stack-sm">
-            <div className="section-label">Device &amp; Platform Split</div>
+            <div className="section-label">Devices</div>
             {analytics.devices.map((dev) => (
               <div key={dev.platform} className="row" style={{ gap: 10 }}>
                 <span className="font-mono text-xs" style={{ width: 64, flexShrink: 0 }}>{dev.platform}</span>
@@ -394,23 +476,22 @@ export const AnalyticsPage: React.FC = () => {
         </div>
       </section>
 
-      {/* 52-Week Activity Calendar Heatmap */}
+      {/* 52-Week Activity Calendar */}
       <section className="card stack-md">
         <div>
-          <div className="section-label">Consistency Cadence</div>
-          <h2 className="card-title" style={{ marginTop: 4 }}>52-Week Listening Calendar</h2>
+          <h2 className="card-title">52-week listening calendar</h2>
+          <p className="card-subtitle">Daily minutes logged over the last year</p>
         </div>
         <ActivityHeatmap cells={analytics.heatmap} />
       </section>
 
-      {/* Skip Forensics ("Most Skipped Yet Liked") + Forgotten Obsessions */}
+      {/* Most Skipped Yet Liked + Forgotten Obsessions */}
       <section className="grid-2">
         <div className="card stack-md">
           <div className="row-between">
             <div>
-              <div className="section-label">Skip Forensics · Actionable Cleanup</div>
-              <h2 className="card-title" style={{ marginTop: 4 }}>Most Skipped Yet Liked</h2>
-              <p className="card-subtitle">Saved to Liked Songs, yet skipped more than 35% of the time.</p>
+              <h2 className="card-title">Most skipped in Liked Songs</h2>
+              <p className="card-subtitle">Tracks you liked, yet skip more than 35% of the time.</p>
             </div>
             {analytics.mostSkippedYetLiked.length > 0 && (
               <button
@@ -420,7 +501,7 @@ export const AnalyticsPage: React.FC = () => {
                 data-testid="clean-most-skipped-btn"
               >
                 <Trash2 size={13} />
-                Unlike All ({analytics.mostSkippedYetLiked.length})
+                Unlike ({analytics.mostSkippedYetLiked.length})
               </button>
             )}
           </div>
@@ -431,10 +512,13 @@ export const AnalyticsPage: React.FC = () => {
                 className="data-row interactive"
                 onClick={() => openEntity({ type: 'track', id: row.track.id })}
               >
-                <div className="min-w-0">
-                  <div className="truncate" style={{ fontWeight: 600 }}>{row.track.name}</div>
-                  <div className="text-xs muted">
-                    {row.track.artistNames.join(', ')} · avg {row.avgSecPlayed}s before skip
+                <div className="row min-w-0">
+                  <SleeveArt seed={row.track.id} label={row.track.name} imageUrl={row.track.imageUrl} size={34} />
+                  <div className="min-w-0">
+                    <div className="truncate" style={{ fontWeight: 600 }}>{row.track.name}</div>
+                    <div className="text-xs muted">
+                      {row.track.artistNames.join(', ')} · avg {row.avgSecPlayed}s before skip
+                    </div>
                   </div>
                 </div>
                 <span className="badge badge-danger">
@@ -443,16 +527,19 @@ export const AnalyticsPage: React.FC = () => {
               </div>
             ))}
             {analytics.mostSkippedYetLiked.length === 0 && (
-              <p className="text-sm muted">No chronic skips detected in Liked Songs — crisp curation!</p>
+              <p className="text-sm muted">
+                {isLiveApiOnly
+                  ? 'Upload an Extended Streaming History ZIP to calculate exact per-track skip rates.'
+                  : 'No chronic skips found in Liked Songs.'}
+              </p>
             )}
           </div>
         </div>
 
         <div className="card stack-md">
           <div>
-            <div className="section-label">Archive Rediscovery</div>
-            <h2 className="card-title" style={{ marginTop: 4 }}>Forgotten Obsessions</h2>
-            <p className="card-subtitle">Artists you binged in earlier years that went nearly silent in 2026.</p>
+            <h2 className="card-title">Forgotten obsessions</h2>
+            <p className="card-subtitle">Artists you played heavily in earlier years that dropped off recently.</p>
           </div>
           <div className="data-list">
             {analytics.discovery.forgottenObsessions.map((fo) => (
@@ -463,7 +550,7 @@ export const AnalyticsPage: React.FC = () => {
               >
                 <div className="min-w-0">
                   <div className="truncate" style={{ fontWeight: 600 }}>{fo.artistName}</div>
-                  <div className="text-xs muted">Signature cut: {fo.signatureTrack}</div>
+                  <div className="text-xs muted">Top cut: {fo.signatureTrack}</div>
                 </div>
                 <div style={{ textAlign: 'right' }}>
                   <span className="badge badge-brass">{fo.peakYear}: {fo.peakMinutes}m</span>
@@ -474,18 +561,17 @@ export const AnalyticsPage: React.FC = () => {
               </div>
             ))}
             {analytics.discovery.forgottenObsessions.length === 0 && (
-              <p className="text-sm muted">No dormant obsessions detected in this window.</p>
+              <p className="text-sm muted">No multi-year drop-offs detected in this window.</p>
             )}
           </div>
         </div>
       </section>
 
-      {/* Genre Streamgraph + Era Timeline + Resilient Sonic Radar */}
+      {/* Genre Streamgraph + Decade Timeline */}
       <section className="grid-2">
         <div className="card stack-md">
           <div>
-            <div className="section-label">Taste Evolution</div>
-            <h2 className="card-title" style={{ marginTop: 4 }}>Genre Streamgraph</h2>
+            <h2 className="card-title">Genre evolution</h2>
             <p className="card-subtitle">Quarterly listening volume across your top 5 genres.</p>
           </div>
           <GenreStreamgraph
@@ -496,32 +582,29 @@ export const AnalyticsPage: React.FC = () => {
 
         <div className="card stack-md">
           <div>
-            <div className="section-label">Time Machine</div>
-            <h2 className="card-title" style={{ marginTop: 4 }}>Decade Timeline &amp; Listening Age</h2>
+            <h2 className="card-title">Decades &amp; listening age</h2>
+            <p className="card-subtitle">How your plays distribute across release eras.</p>
           </div>
           <EraTimeline decades={analytics.eraTimeline} listeningAge={analytics.listeningAge} />
         </div>
       </section>
 
-      {/* Resilient 6-Axis Sonic Radar + 6-Tier Obscurity Iceberg */}
+      {/* 6-Axis Sonic Profile + Obscurity Iceberg */}
       <section className="grid-2">
         <div className="card stack-md">
-          <div className="row-between">
-            <div>
-              <div className="section-label">Resilient 2026 Signal Model</div>
-              <h2 className="card-title" style={{ marginTop: 4 }}>6-Axis Sonic Profile</h2>
-              <p className="card-subtitle">
-                Derived from taxonomy, era, duration, and diurnal listening signals — zero deprecated /audio-features calls.
-              </p>
-            </div>
+          <div>
+            <h2 className="card-title">6-axis sonic profile</h2>
+            <p className="card-subtitle">
+              Derived locally from genre taxonomy, release era, track length, and time of day.
+            </p>
           </div>
           <SonicRadar vector={analytics.sonicRadar} />
         </div>
 
         <div className="card stack-md">
           <div>
-            <div className="section-label">Mainstream to Abyss</div>
-            <h2 className="card-title" style={{ marginTop: 4 }}>6-Tier Obscurity Iceberg</h2>
+            <h2 className="card-title">Obscurity iceberg</h2>
+            <p className="card-subtitle">Where your top artists sit from mainstream staples to deep cuts.</p>
           </div>
           <IcebergChart
             tiers={analytics.iceberg}
@@ -534,26 +617,28 @@ export const AnalyticsPage: React.FC = () => {
       {/* Compare Two Years + On This Day Time Capsule */}
       <EraCompareCard streams={streams} />
 
-      {/* Dedicated Podcast Analytics */}
+      {/* Podcast Analytics */}
       <section className="stack-md" aria-labelledby="podcast-analytics-heading">
         <div>
-          <div className="section-label" style={{ color: 'var(--accent-podcast)' }}>
-            Dedicated Podcast Forensics
-          </div>
-          <h2 id="podcast-analytics-heading" className="card-title" style={{ marginTop: 4 }}>
-            Podcast Completion, Length &amp; Backlog Burn-Down
+          <h2 id="podcast-analytics-heading" className="card-title">
+            Podcast completion &amp; backlog pace
           </h2>
+          <p className="card-subtitle">
+            Follow-through funnel, sweet-spot episode length, and time to clear saved episodes.
+          </p>
         </div>
         <PodcastCharts podcast={analytics.podcastAnalytics} />
       </section>
 
-      {/* Playlist DNA & Health Score */}
+      {/* Playlist Health */}
       <section className="card stack-md" aria-labelledby="playlist-health-heading">
         <div>
-          <div className="section-label">Library Diagnostics</div>
-          <h2 id="playlist-health-heading" className="card-title" style={{ marginTop: 4 }}>
-            Playlist DNA &amp; Health Scores (0–100)
+          <h2 id="playlist-health-heading" className="card-title">
+            Playlist health scores
           </h2>
+          <p className="card-subtitle">
+            Scored 0–100 based on duplicates, unavailable tracks, staleness, and artist variety.
+          </p>
         </div>
         <div className="grid-3">
           {analytics.playlistHealth.map((pl) => (
@@ -567,7 +652,7 @@ export const AnalyticsPage: React.FC = () => {
                 <div className="min-w-0">
                   <div className="truncate" style={{ fontWeight: 600 }}>{pl.name}</div>
                   <div className="text-xs muted">
-                    {pl.itemCount} items · {pl.durationMin}m · {pl.artistDiversityPct}% diversity
+                    {pl.itemCount} items · {pl.durationMin}m · {pl.artistDiversityPct}% variety
                   </div>
                 </div>
                 <HealthRing score={pl.score} />
@@ -577,20 +662,19 @@ export const AnalyticsPage: React.FC = () => {
                 {pl.unavailableCount > 0 && <span className="badge badge-danger">{pl.unavailableCount} unavailable</span>}
                 {pl.podcastCount > 0 && <span className="badge badge-podcast">{pl.podcastCount} podcasts</span>}
                 {pl.localCount > 0 && <span className="badge">{pl.localCount} local</span>}
-                {pl.readOnly && <span className="badge">Read-Only</span>}
+                {pl.readOnly && <span className="badge">Read-only</span>}
               </div>
             </div>
           ))}
         </div>
       </section>
 
-      {/* Virtualized Listening History Explorer */}
+      {/* Listening History Explorer */}
       <section className="card stack-md" aria-labelledby="history-explorer-heading">
         <div className="row-between" style={{ flexWrap: 'wrap' }}>
           <div>
-            <div className="section-label">Full Tape Log · Virtualized Scroller</div>
-            <h2 id="history-explorer-heading" className="card-title" style={{ marginTop: 4 }}>
-              Listening History Explorer ({formatNumber(filteredHistory.length)} events)
+            <h2 id="history-explorer-heading" className="card-title">
+              Listening history ({formatNumber(filteredHistory.length)} events)
             </h2>
           </div>
           <div className="row-wrap">
@@ -637,7 +721,8 @@ export const AnalyticsPage: React.FC = () => {
                     {ev.contentType === 'podcast' ? ev.episodeName : ev.trackName}
                   </div>
                   <div className="truncate text-xs muted">
-                    {ev.contentType === 'podcast' ? ev.showName : ev.artistName} · {ev.platform}
+                    {ev.contentType === 'podcast' ? ev.showName : ev.artistName}
+                    {ev.platform && ev.platform !== 'Other' ? ` · ${ev.platform}` : ''}
                   </div>
                 </div>
               </div>

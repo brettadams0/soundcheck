@@ -30,9 +30,13 @@ export const PodcastsPage: React.FC = () => {
   const [bucketFilter, setBucketFilter] = useState<'all' | 'finished' | 'abandoned' | 'stale' | 'inProgress' | 'unplayed'>('all');
   const [selectedUris, setSelectedUris] = useState<Set<string>>(new Set());
 
-  // Commute Duration Packer controls
   const [commuteMinutes, setCommuteMinutes] = useState(45);
   const [commuteMode, setCommuteMode] = useState<'podcast' | 'mixed' | 'music'>('mixed');
+
+  const showById = useMemo(
+    () => new Map(library.followedShows.map((s) => [s.id, s])),
+    [library.followedShows],
+  );
 
   const buckets = useMemo(() => categorizeSavedEpisodes(library.savedEpisodes), [library.savedEpisodes]);
   const backlogByShow = useMemo(
@@ -73,7 +77,7 @@ export const PodcastsPage: React.FC = () => {
     requestMutation(
       {
         title: `Sweep ${label} (${uris.length} episodes)`,
-        summary: `Remove ${uris.length} episodes from Your Episodes queue via 2026 Unified Library.`,
+        summary: `Remove ${uris.length} episodes from Your Episodes.`,
         targetName: 'Your Episodes',
         warnings: [],
         actionType: 'sweep_episodes',
@@ -109,22 +113,19 @@ export const PodcastsPage: React.FC = () => {
     <div className="stack-lg">
       <header className="page-header">
         <div>
-          <div className="page-kicker" style={{ color: 'var(--accent-podcast)' }}>
-            First-Class Podcast Parity · Pocket Casts-Grade Queue Management
-          </div>
-          <h1 className="page-title">Podcast Studio &amp; Commute Packer</h1>
+          <h1 className="page-title">Podcast Studio</h1>
           <p className="page-subtitle">
-            Batch-sweep finished or abandoned episodes in Your Episodes, triage backlogs by show, unfollow dormant feeds, and pack exact-minute commute queues using live resume points.
+            Sweep finished or abandoned episodes from Your Episodes, triage backlogs by show, unfollow quiet feeds, and pack commute queues using live resume points.
           </p>
         </div>
 
         <div className="page-actions">
           <div className="tabs" role="tablist" aria-label="Podcast studio tools">
             <button type="button" role="tab" aria-selected={tab === 'sweeper'} className={`tab-btn ${tab === 'sweeper' ? 'active' : ''}`} onClick={() => setTab('sweeper')} data-testid="pod-tab-sweeper">
-              Episode Sweeper ({library.savedEpisodes.length})
+              Sweeper ({library.savedEpisodes.length})
             </button>
             <button type="button" role="tab" aria-selected={tab === 'backlog'} className={`tab-btn ${tab === 'backlog' ? 'active' : ''}`} onClick={() => setTab('backlog')} data-testid="pod-tab-backlog">
-              Show Backlog
+              By Show
             </button>
             <button type="button" role="tab" aria-selected={tab === 'commute'} className={`tab-btn ${tab === 'commute' ? 'active' : ''}`} onClick={() => setTab('commute')} data-testid="pod-tab-commute">
               Commute Packer
@@ -133,7 +134,7 @@ export const PodcastsPage: React.FC = () => {
               Dormant Shows ({dormantShows.length})
             </button>
             <button type="button" role="tab" aria-selected={tab === 'recommend'} className={`tab-btn ${tab === 'recommend' ? 'active' : ''}`} onClick={() => setTab('recommend')} data-testid="pod-tab-recommend">
-              Perfect Fit
+              Up Next
             </button>
           </div>
         </div>
@@ -145,8 +146,8 @@ export const PodcastsPage: React.FC = () => {
         <section className="card stack-md">
           <div className="row-between" style={{ flexWrap: 'wrap' }}>
             <div>
-              <div className="section-label">Your Episodes · Resume-Point Aware</div>
               <h2 className="card-title">Batch Episode Sweeper</h2>
+              <p className="card-subtitle">Resume-point aware cleanup for Your Episodes</p>
             </div>
 
             <div className="row-wrap">
@@ -217,6 +218,7 @@ export const PodcastsPage: React.FC = () => {
                 ? 100
                 : Math.round((ep.resumePoint.resumePositionMs / Math.max(1, ep.durationMs)) * 100);
               const remMs = Math.max(0, ep.durationMs - ep.resumePoint.resumePositionMs);
+              const artUrl = ep.imageUrl ?? showById.get(ep.showId)?.imageUrl;
               return (
                 <div key={ep.id} className="data-row">
                   <div className="row min-w-0 flex-1">
@@ -226,7 +228,7 @@ export const PodcastsPage: React.FC = () => {
                       onChange={() => toggleSelect(ep.uri)}
                       aria-label={`Select ${ep.name}`}
                     />
-                    <SleeveArt seed={ep.showId} label={ep.showName} kind="podcast" size={40} />
+                    <SleeveArt seed={ep.showId} label={ep.showName} imageUrl={artUrl} kind="podcast" size={40} />
                     <div className="min-w-0 flex-1">
                       <button
                         type="button"
@@ -272,6 +274,7 @@ export const PodcastsPage: React.FC = () => {
                           durationMs: ep.durationMs,
                           spotifyUrl: ep.spotifyUrl,
                           seed: ep.showId,
+                          imageUrl: artUrl,
                         })
                       }
                     >
@@ -281,6 +284,9 @@ export const PodcastsPage: React.FC = () => {
                 </div>
               );
             })}
+            {visibleEpisodes.length === 0 && (
+              <p className="text-sm muted">No saved episodes match this filter.</p>
+            )}
           </div>
         </section>
       )}
@@ -292,7 +298,13 @@ export const PodcastsPage: React.FC = () => {
               <article key={grp.showId} className="card stack-sm">
                 <div className="row-between">
                   <div className="row min-w-0">
-                    <SleeveArt seed={grp.showId} label={grp.showName} kind="podcast" size={44} />
+                    <SleeveArt
+                      seed={grp.showId}
+                      label={grp.showName}
+                      imageUrl={showById.get(grp.showId)?.imageUrl ?? grp.episodes[0]?.imageUrl}
+                      kind="podcast"
+                      size={44}
+                    />
                     <div className="min-w-0">
                       <button
                         type="button"
@@ -311,7 +323,7 @@ export const PodcastsPage: React.FC = () => {
                     className="btn btn-sm"
                     onClick={() => sweepEpisodes(`${grp.showName} Backlog`, grp.episodes.map((e) => e.uri))}
                   >
-                    Clear Show Queue
+                    Clear show queue
                   </button>
                 </div>
                 <div className="data-list">
@@ -334,10 +346,9 @@ export const PodcastsPage: React.FC = () => {
         <section className="card stack-md">
           <div className="row-between" style={{ flexWrap: 'wrap' }}>
             <div>
-              <div className="section-label">Exact Remaining-Time Bin Packing</div>
               <h2 className="card-title">Commute Duration Packer</h2>
               <p className="card-subtitle">
-                Accounts for your live <code>resume_point</code> so half-listened episodes count only their remaining minutes.
+                Uses your live <code>resume_point</code> so partially played episodes count only their remaining minutes.
               </p>
             </div>
             <button
@@ -346,7 +357,7 @@ export const PodcastsPage: React.FC = () => {
               disabled={commutePack.items.length === 0}
               data-testid="save-commute-btn"
               onClick={() => {
-                const name = `Commute Tape (${commuteMinutes}m ${commuteMode})`;
+                const name = `Commute Queue (${commuteMinutes}m ${commuteMode})`;
                 requestMutation(
                   {
                     title: `Save "${name}"`,
@@ -364,7 +375,7 @@ export const PodcastsPage: React.FC = () => {
                   async (backend) => {
                     const pl = await backend.createPlaylist({
                       name,
-                      description: `Packed to ${commutePack.totalMinutes} min in Soundcheck Commute Packer.`,
+                      description: `Packed to ${commutePack.totalMinutes} min in Soundcheck.`,
                     });
                     await backend.addPlaylistItems(pl.id, commutePack.items.map((i) => i.uri));
                   },
@@ -372,7 +383,7 @@ export const PodcastsPage: React.FC = () => {
               }}
             >
               <ListPlus size={15} />
-              Save as Playlist ({commutePack.totalMinutes}m)
+              Save as playlist ({commutePack.totalMinutes}m)
             </button>
           </div>
 
@@ -380,7 +391,7 @@ export const PodcastsPage: React.FC = () => {
             <div className="field">
               <label className="field-label" htmlFor="commute-slider">
                 <Clock size={13} style={{ verticalAlign: -2, marginRight: 5 }} />
-                Target Commute: <span className="font-mono">{commuteMinutes} minutes</span>
+                Target duration: <span className="font-mono">{commuteMinutes} minutes</span>
               </label>
               <input
                 id="commute-slider"
@@ -395,7 +406,7 @@ export const PodcastsPage: React.FC = () => {
             </div>
 
             <div className="field">
-              <span className="field-label">Audio Mix</span>
+              <span className="field-label">Audio mix</span>
               <div className="tabs">
                 {(['podcast', 'mixed', 'music'] as const).map((m) => (
                   <button
@@ -404,7 +415,7 @@ export const PodcastsPage: React.FC = () => {
                     className={`tab-btn ${commuteMode === m ? 'active' : ''}`}
                     onClick={() => setCommuteMode(m)}
                   >
-                    {m === 'podcast' ? 'Podcasts Only' : m === 'mixed' ? 'Mixed' : 'Music Only'}
+                    {m === 'podcast' ? 'Podcasts only' : m === 'mixed' ? 'Mixed' : 'Music only'}
                   </button>
                 ))}
               </div>
@@ -415,7 +426,7 @@ export const PodcastsPage: React.FC = () => {
             <Headphones size={18} />
             <p className="text-sm">
               Packed <strong className="font-mono">{commutePack.totalMinutes} min</strong> across{' '}
-              <strong>{commutePack.items.length}</strong> items (delta{' '}
+              <strong>{commutePack.items.length}</strong> items (
               <span className="font-mono">
                 {commutePack.deltaMinutes >= 0 ? `+${commutePack.deltaMinutes}` : commutePack.deltaMinutes}m
               </span>{' '}
@@ -447,8 +458,8 @@ export const PodcastsPage: React.FC = () => {
         <section className="card stack-md">
           <div className="row-between" style={{ flexWrap: 'wrap' }}>
             <div>
-              <div className="section-label">Feed Freshness Audit</div>
               <h2 className="card-title">Followed Shows &amp; Dormancy Manager</h2>
+              <p className="card-subtitle">Shows with no new release or play in 180+ days</p>
             </div>
             {dormantShows.length > 0 && (
               <button
@@ -457,7 +468,7 @@ export const PodcastsPage: React.FC = () => {
                 onClick={() =>
                   requestMutation(
                     {
-                      title: `Unfollow ${dormantShows.length} Dormant Shows`,
+                      title: `Unfollow ${dormantShows.length} dormant shows`,
                       summary: 'Unfollow shows with no new release or listen in 180+ days.',
                       targetName: 'Followed Shows',
                       warnings: [],
@@ -476,7 +487,7 @@ export const PodcastsPage: React.FC = () => {
                 }
               >
                 <UserMinus size={14} />
-                Unfollow Dormant ({dormantShows.length})
+                Unfollow dormant ({dormantShows.length})
               </button>
             )}
           </div>
@@ -485,7 +496,7 @@ export const PodcastsPage: React.FC = () => {
             {showAudits.map((row) => (
               <div key={row.show.id} className="data-row">
                 <div className="row min-w-0 flex-1">
-                  <SleeveArt seed={row.show.id} label={row.show.name} kind="podcast" size={42} />
+                  <SleeveArt seed={row.show.id} label={row.show.name} imageUrl={row.show.imageUrl} kind="podcast" size={42} />
                   <div className="min-w-0">
                     <button
                       type="button"
@@ -513,49 +524,52 @@ export const PodcastsPage: React.FC = () => {
       {tab === 'recommend' && (
         <section className="card stack-md">
           <div>
-            <div className="section-label">Up Next · Personalized Fit Scoring</div>
-            <h2 className="card-title">Perfect Fit Podcast Picks</h2>
+            <h2 className="card-title">Recommended next episodes</h2>
             <p className="card-subtitle">
-              Ranked by show completion discipline, ideal commute length, and fresh release timing.
+              Ranked by show completion rate, episode length fit, and recent release date.
             </p>
           </div>
           <div className="data-list">
-            {fitPodcasts.map((rec) => (
-              <div key={rec.item.id} className="data-row">
-                <div className="row min-w-0 flex-1">
-                  <span className="badge badge-podcast">{rec.fitScore}% Fit</span>
-                  <SleeveArt seed={rec.item.showId} label={rec.item.showName} kind="podcast" size={42} />
-                  <div className="min-w-0">
-                    <div className="truncate" style={{ fontWeight: 600 }}>{rec.item.name}</div>
-                    <div className="text-xs muted">{rec.item.showName}</div>
-                    <div className="row-wrap" style={{ marginTop: 4 }}>
-                      {rec.reasons.map((r, i) => (
-                        <span key={i} className="badge">{r}</span>
-                      ))}
+            {fitPodcasts.map((rec) => {
+              const artUrl = rec.item.imageUrl ?? showById.get(rec.item.showId)?.imageUrl;
+              return (
+                <div key={rec.item.id} className="data-row">
+                  <div className="row min-w-0 flex-1">
+                    <span className="badge badge-podcast">{rec.fitScore}% fit</span>
+                    <SleeveArt seed={rec.item.showId} label={rec.item.showName} imageUrl={artUrl} kind="podcast" size={42} />
+                    <div className="min-w-0">
+                      <div className="truncate" style={{ fontWeight: 600 }}>{rec.item.name}</div>
+                      <div className="text-xs muted">{rec.item.showName}</div>
+                      <div className="row-wrap" style={{ marginTop: 4 }}>
+                        {rec.reasons.map((r, i) => (
+                          <span key={i} className="badge">{r}</span>
+                        ))}
+                      </div>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-podcast"
+                    onClick={() =>
+                      startAudition({
+                        id: rec.item.id,
+                        uri: rec.item.uri,
+                        title: rec.item.name,
+                        subtitle: rec.item.showName,
+                        type: 'episode',
+                        durationMs: rec.item.durationMs,
+                        spotifyUrl: rec.item.spotifyUrl,
+                        seed: rec.item.showId,
+                        imageUrl: artUrl,
+                      })
+                    }
+                  >
+                    <Sparkles size={13} />
+                    Audition
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-podcast"
-                  onClick={() =>
-                    startAudition({
-                      id: rec.item.id,
-                      uri: rec.item.uri,
-                      title: rec.item.name,
-                      subtitle: rec.item.showName,
-                      type: 'episode',
-                      durationMs: rec.item.durationMs,
-                      spotifyUrl: rec.item.spotifyUrl,
-                      seed: rec.item.showId,
-                    })
-                  }
-                >
-                  <Sparkles size={13} />
-                  Audition
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}

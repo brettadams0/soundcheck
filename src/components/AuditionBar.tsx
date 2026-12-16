@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Disc3, ExternalLink, Pause, Play, Radio, Volume2, VolumeX, X } from 'lucide-react';
+import { ExternalLink, Pause, Play, Radio, Volume2, VolumeX, X } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import { SleeveArt } from './SleeveArt';
 import { formatDurationMs } from '../utils/format';
@@ -15,10 +15,10 @@ function extractSpotifyEmbedUrl(uri: string): string | null {
 }
 
 /**
- * Embedded Audition Bar — plays a tactile visual progress deck with:
- * - Rotating vinyl/tape reel indicator when playing (reduced-motion safe)
- * - Optional gentle Web Audio lo-fi chord preview for offline/Demo Studio tracks
- * - Inline Spotify Embed drawer toggle for live Spotify URIs
+ * Embedded Audition Bar — quiet hardware-inspired preview deck:
+ * - Quiet animated EQ bars only while actively playing (reduced-motion safe)
+ * - Optional gentle Web Audio preview tone for sample tracks
+ * - Inline Spotify Embed drawer for real Spotify track/episode URIs
  */
 export const AuditionBar: React.FC = () => {
   const { auditionItem, auditionPlaying, toggleAuditionPlay, closeAudition } = useSoundcheck();
@@ -28,6 +28,8 @@ export const AuditionBar: React.FC = () => {
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const gainRef = useRef<GainNode | null>(null);
+
+  const embedUrl = auditionItem ? extractSpotifyEmbedUrl(auditionItem.uri) : null;
 
   useEffect(() => {
     setElapsedMs(0);
@@ -44,7 +46,7 @@ export const AuditionBar: React.FC = () => {
     return () => window.clearInterval(id);
   }, [auditionItem, auditionPlaying]);
 
-  // Gentle synthesized warm Rhodes/tape preview tone when toggled on
+  // Gentle synthesized chord preview tone when toggled on
   useEffect(() => {
     const stopAudio = () => {
       if (gainRef.current && audioCtxRef.current) {
@@ -84,7 +86,6 @@ export const AuditionBar: React.FC = () => {
     filter.connect(masterGain);
     masterGain.connect(ctx.destination);
 
-    // Pick a warm deterministic major-7th chord root based on track/episode seed
     const roots = [220, 246.94, 261.63, 293.66, 329.63, 196];
     const h = hashString(auditionItem.seed);
     const root = roots[h % roots.length]!;
@@ -118,14 +119,13 @@ export const AuditionBar: React.FC = () => {
 
   const capMs = Math.min(30_000, auditionItem.durationMs || 30_000);
   const pct = Math.min(100, Math.round((elapsedMs / Math.max(1, capMs)) * 100));
-  const embedUrl = extractSpotifyEmbedUrl(auditionItem.uri);
 
   return (
     <>
       {embedOpen && (
         <div className="audition-embed-popover" role="region" aria-label="Spotify inline player" data-testid="audition-embed-panel">
           <div className="row-between" style={{ marginBottom: 8 }}>
-            <span className="section-label">Inline Spotify Embed</span>
+            <span className="section-label">Spotify Player</span>
             <button
               type="button"
               className="btn btn-ghost btn-icon"
@@ -148,7 +148,7 @@ export const AuditionBar: React.FC = () => {
             />
           ) : (
             <p className="text-xs muted">
-              Demo Studio uses synthetic local IDs. Connect your Live Spotify Account or import your Export ZIP to load live Spotify Embed players for real tracks &amp; episodes — or toggle <strong>Warm Tone</strong> for local Web Audio auditioning.
+              Sample data uses local IDs. Sign in with Spotify or upload an export ZIP to load live Spotify Embed players for real tracks and episodes.
             </p>
           )}
         </div>
@@ -157,20 +157,27 @@ export const AuditionBar: React.FC = () => {
       <aside className="audition-bar" aria-label="Audition deck" data-testid="audition-bar">
         <div className="audition-bar-inner">
           <div className="row min-w-0" style={{ maxWidth: 320 }}>
-            <div className={`audition-reel-wrap ${auditionPlaying ? 'is-spinning' : ''}`}>
-              <SleeveArt
-                seed={auditionItem.seed}
-                label={auditionItem.title}
-                kind={auditionItem.type === 'episode' ? 'podcast' : 'music'}
-                size={42}
-              />
-              <span className="audition-reel-badge" aria-hidden="true">
-                <Disc3 size={13} />
-              </span>
-            </div>
+            <SleeveArt
+              seed={auditionItem.seed}
+              label={auditionItem.title}
+              imageUrl={auditionItem.imageUrl}
+              kind={auditionItem.type === 'episode' ? 'podcast' : 'music'}
+              size={42}
+            />
             <div className="min-w-0">
-              <div className="truncate" style={{ fontWeight: 600, fontSize: '0.875rem' }}>
-                {auditionItem.title}
+              <div className="row" style={{ gap: 6 }}>
+                <span
+                  className={`eq-bars ${auditionPlaying ? 'is-playing' : ''}`}
+                  style={{ color: auditionItem.type === 'episode' ? 'var(--accent-podcast)' : 'var(--accent-music)' }}
+                  aria-hidden="true"
+                >
+                  <span />
+                  <span />
+                  <span />
+                </span>
+                <div className="truncate" style={{ fontWeight: 600, fontSize: '0.875rem' }}>
+                  {auditionItem.title}
+                </div>
               </div>
               <div className="truncate text-xs muted">{auditionItem.subtitle}</div>
             </div>
@@ -201,22 +208,22 @@ export const AuditionBar: React.FC = () => {
               className={`btn btn-sm ${synthAudioOn ? 'btn-primary' : ''}`}
               onClick={() => setSynthAudioOn((v) => !v)}
               aria-pressed={synthAudioOn}
-              title="Toggle gentle local Web Audio preview tone"
+              title="Toggle local Web Audio preview tone"
               data-testid="audition-tone-toggle"
             >
               {synthAudioOn ? <Volume2 size={13} /> : <VolumeX size={13} />}
-              <span className="audition-btn-label">{synthAudioOn ? 'Tone On' : 'Warm Tone'}</span>
+              <span className="audition-btn-label">{synthAudioOn ? 'Tone On' : 'Tone'}</span>
             </button>
             <button
               type="button"
-              className={`btn btn-sm ${embedOpen ? 'btn-ink' : ''}`}
+              className={`btn btn-sm ${embedOpen ? 'btn-ink' : embedUrl ? 'btn-spotify' : ''}`}
               onClick={() => setEmbedOpen((v) => !v)}
               aria-expanded={embedOpen}
-              title={embedUrl ? 'Open inline Spotify Embed player' : 'Inline Spotify Embed info'}
+              title={embedUrl ? 'Open inline Spotify player' : 'Inline Spotify player info'}
               data-testid="audition-embed-toggle"
             >
               <Radio size={13} />
-              <span className="audition-btn-label">Embed</span>
+              <span className="audition-btn-label">{embedUrl ? 'Play in Spotify' : 'Embed'}</span>
             </button>
             <a
               href={auditionItem.spotifyUrl}
@@ -224,7 +231,7 @@ export const AuditionBar: React.FC = () => {
               rel="noopener noreferrer"
               className="btn btn-sm audition-spotify-link"
             >
-              <span className="audition-btn-label">Spotify</span>
+              <span className="audition-btn-label">Open</span>
               <ExternalLink size={12} />
             </a>
             <button

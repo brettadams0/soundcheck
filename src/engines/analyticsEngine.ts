@@ -3,10 +3,12 @@ import type {
   DateRangeKey,
   EntityRef,
   LibrarySnapshot,
+  LiveAnalyticsData,
   Playlist,
   StreamEvent,
   Track,
 } from '../types/domain';
+import { buildLiveMediaArtworkMaps, dateRangeToSpotifyTimeRange } from '../data/liveAnalytics';
 import { deriveObscurityScore, deriveTrackSonic, inferGenresFromMetadata, type SonicVector } from '../utils/musicTaxonomy';
 
 export interface RankedItem {
@@ -20,6 +22,7 @@ export interface RankedItem {
   rankDelta: number | null; // positive = moved up, negative = moved down, null = new
   seed: string;
   kind: 'music' | 'podcast';
+  imageUrl?: string;
 }
 
 export interface HeatmapCell {
@@ -141,6 +144,7 @@ export interface EntityDetailStats {
   spotifyUrl: string;
   seed: string;
   kind: 'music' | 'podcast';
+  imageUrl?: string;
   totalStreams: number;
   totalMinutes: number;
   skipRatePct: number;
@@ -186,12 +190,23 @@ function buildRanked(
     subtitle: string;
     entityType: EntityRef['type'];
     kind: 'music' | 'podcast';
+    imageUrl?: string;
   } | null,
 ): RankedItem[] {
   const tally = (list: StreamEvent[]) => {
     const map = new Map<
       string,
-      { id: string; uri: string; name: string; subtitle: string; entityType: EntityRef['type']; kind: 'music' | 'podcast'; ms: number; streams: number }
+      {
+        id: string;
+        uri: string;
+        name: string;
+        subtitle: string;
+        entityType: EntityRef['type'];
+        kind: 'music' | 'podcast';
+        imageUrl?: string;
+        ms: number;
+        streams: number;
+      }
     >();
     for (const ev of list) {
       const info = extractor(ev);
@@ -200,6 +215,7 @@ function buildRanked(
       if (cur) {
         cur.ms += ev.msPlayed;
         cur.streams += 1;
+        if (!cur.imageUrl && info.imageUrl) cur.imageUrl = info.imageUrl;
       } else {
         map.set(info.key, { ...info, ms: ev.msPlayed, streams: 1 });
       }
@@ -233,6 +249,7 @@ function buildRanked(
         rankDelta,
         seed: row.id,
         kind: row.kind,
+        imageUrl: row.imageUrl,
       };
     });
 }
@@ -314,6 +331,8 @@ export function computeAnalytics(
   library: LibrarySnapshot,
   dateRange: DateRangeKey,
   contentFilter: ContentFilter,
+  liveData: LiveAnalyticsData | null = null,
+  useLiveTopRankings = false,
 ): AnalyticsSummary {
   const streams = filterStreams(allStreams, dateRange, contentFilter);
   const anchorIso = allStreams[0]?.ts ?? new Date().toISOString();
@@ -324,17 +343,17 @@ export function computeAnalytics(
   const recentHalf = streams.slice(0, midIdx);
   const olderHalf = streams.slice(midIdx);
 
-  // Lookup maps from library
-  const trackByUri = new Map<string, Track>();
-  const artistByName = new Map<string, { id: string; genres: string[]; obscurity: number }>();
-  for (const t of library.likedTracks) trackByUri.set(t.uri, t);
-  for (const pl of library.playlists) {
-    for (const item of pl.items) {
-      if (item.track && !trackByUri.has(item.track.uri)) trackByUri.set(item.track.uri, item.track);
-    }
-  }
-  for (const a of library.followedArtists) {
-    artistByName.set(a.name.toLowerCase(), { id: a.id, genres: a.genres, obscurity: a.obscurityHint });
+  // Lookup maps from library + live Spotify top/recent metadata
+  const mediaMaps = buildLiveMediaArtworkMaps(liveData, library);
+  const trackByUri = new Map<string, Track>(mediaMaps.extraTracksByUri);
+  const artistByName = new Map<string, { id: string; genres: string[]; obscurity: number; imageUrl?: string }>();
+  for (const [key, art] of mediaMaps.extraArtistsByName.entries()) {
+    artistByName.set(key, {
+      id: art.id,
+      genres: art.genres,
+      obscurity: art.obscurityHint,
+      imageUrl: art.imageUrl,
+    });
   }
   const showByName = new Map<string, string>();
   for (const s of library.followedShows) showByName.set(s.name.toLowerCase(), s.id);
@@ -505,7 +524,7 @@ export function computeAnalytics(
     Array.from(introCounts.values()).sort((a, b) => b.count - a.count)[0] ?? null;
 
   // Top Rankings (all 6 entity types)
-  const topTracks = buildRanked(recentHalf.length ? streams : [], olderHalf, (ev) => {
+  const streamTopTracks = buildRanked(recentHalf.length ? streams : streams, olderHalf, (ev) => {
     if (ev.contentType !== 'music' || !ev.trackName) return null;
     const libTrack = trackByUri.get(ev.uri);
     return {
@@ -516,10 +535,11 @@ export function computeAnalytics(
       subtitle: ev.artistName ?? 'Unknown Artist',
       entityType: 'track',
       kind: 'music',
+      imageUrl: libTrack?.imageUrl ?? mediaMaps.trackImageByUri.get(ev.uri),
     };
   });
 
-  const topArtists = buildRanked(streams, olderHalf, (ev) => {
+  const streamTopArtists = buildRanked(streams, olderHalf, (ev) => {
     if (ev.contentType !== 'music' || !ev.artistName) return null;
     const info = artistByName.get(ev.artistName.toLowerCase());
     const id = info?.id ?? `art_${ev.artistName.toLowerCase().replace(/\s+/g, '_')}`;
@@ -531,21 +551,74 @@ export function computeAnalytics(
       subtitle: info?.genres.slice(0, 2).join(' · ') || 'Artist',
       entityType: 'artist',
       kind: 'music',
+      imageUrl: info?.imageUrl ?? mediaMaps.artistImageByName.get(ev.artistName.toLowerCase()),
     };
   });
+
+  const liveSpotifyRange = dateRangeToSpotifyTimeRange(dateRange);
+  const liveTrackList = useLiveTopRankings && contentFilter !== 'podcast' ? (liveData?.topTracks[liveSpotifyRange] ?? []) : [];
+  const liveArtistList = useLiveTopRankings && contentFilter !== 'podcast' ? (liveData?.topArtists[liveSpotifyRange] ?? []) : [];
+
+  const streamTrackLookup = new Map(streamTopTracks.map((t) => [t.uri, t]));
+  const topTracks: RankedItem[] =
+    liveTrackList.length > 0
+      ? liveTrackList.slice(0, 25).map((tr, idx) => {
+          const matched = streamTrackLookup.get(tr.uri);
+          const estStreams = matched?.streams ?? Math.max(1, Math.round((26 - idx) / 3));
+          const estMin = matched?.minutes ?? Math.round((tr.durationMs / 60_000) * estStreams * 10) / 10;
+          return {
+            id: tr.id,
+            uri: tr.uri,
+            name: tr.name,
+            subtitle: tr.artistNames.join(', '),
+            entityType: 'track',
+            minutes: estMin,
+            streams: estStreams,
+            rankDelta: matched?.rankDelta ?? 0,
+            seed: tr.id,
+            kind: 'music',
+            imageUrl: tr.imageUrl ?? mediaMaps.trackImageByUri.get(tr.uri),
+          };
+        })
+      : streamTopTracks;
+
+  const streamArtistLookup = new Map(streamTopArtists.map((a) => [a.name.toLowerCase(), a]));
+  const topArtists: RankedItem[] =
+    liveArtistList.length > 0
+      ? liveArtistList.slice(0, 25).map((art, idx) => {
+          const matched = streamArtistLookup.get(art.name.toLowerCase());
+          const estStreams = matched?.streams ?? Math.max(1, Math.round((26 - idx) / 2));
+          const estMin = matched?.minutes ?? Math.round(estStreams * 3.6);
+          return {
+            id: art.id,
+            uri: art.uri,
+            name: art.name,
+            subtitle: art.genres.slice(0, 2).join(' · ') || 'Artist',
+            entityType: 'artist',
+            minutes: estMin,
+            streams: estStreams,
+            rankDelta: matched?.rankDelta ?? 0,
+            seed: art.id,
+            kind: 'music',
+            imageUrl: art.imageUrl ?? mediaMaps.artistImageByName.get(art.name.toLowerCase()),
+          };
+        })
+      : streamTopArtists;
 
   const topAlbums = buildRanked(streams, olderHalf, (ev) => {
     if (ev.contentType !== 'music' || !ev.albumName) return null;
     const tr = trackByUri.get(ev.uri);
     const id = tr?.albumId ?? `alb_${ev.albumName.toLowerCase().replace(/\s+/g, '_')}`;
+    const albKey = `${ev.artistName ?? ''}::${ev.albumName}`.toLowerCase();
     return {
-      key: `${ev.artistName ?? ''}::${ev.albumName}`.toLowerCase(),
+      key: albKey,
       id,
       uri: `spotify:album:${id}`,
       name: ev.albumName,
       subtitle: ev.artistName ?? 'Unknown Artist',
       entityType: 'album',
       kind: 'music',
+      imageUrl: tr?.imageUrl ?? mediaMaps.albumImageByKey.get(albKey),
     };
   });
 
@@ -560,6 +633,7 @@ export function computeAnalytics(
       subtitle: 'Podcast Show',
       entityType: 'show',
       kind: 'podcast',
+      imageUrl: mediaMaps.showImageByName.get(ev.showName.toLowerCase()),
     };
   });
 
@@ -574,6 +648,7 @@ export function computeAnalytics(
       subtitle: ev.showName ?? 'Podcast',
       entityType: 'episode',
       kind: 'podcast',
+      imageUrl: ep?.imageUrl ?? mediaMaps.episodeImageByUri.get(ev.uri) ?? (ev.showName ? mediaMaps.showImageByName.get(ev.showName.toLowerCase()) : undefined),
     };
   });
 
@@ -932,11 +1007,14 @@ export function computeEntityStats(
   ref: EntityRef,
   streams: StreamEvent[],
   library: LibrarySnapshot,
+  liveData: LiveAnalyticsData | null = null,
 ): EntityDetailStats {
+  const mediaMaps = buildLiveMediaArtworkMaps(liveData, library);
   let title = ref.id;
   let subtitle = '';
   let spotifyUrl = 'https://open.spotify.com/';
   let kind: 'music' | 'podcast' = 'music';
+  let imageUrl: string | undefined;
   let metadataBadges: string[] = [];
   let description: string | undefined;
   let matchingEvents: StreamEvent[] = [];
@@ -945,10 +1023,12 @@ export function computeEntityStats(
   if (ref.type === 'track') {
     const tr =
       library.likedTracks.find((t) => t.id === ref.id || t.uri === ref.id) ??
-      library.playlists.flatMap((p) => p.items).find((i) => i.track?.id === ref.id || i.uri === ref.id)?.track;
+      library.playlists.flatMap((p) => p.items).find((i) => i.track?.id === ref.id || i.uri === ref.id)?.track ??
+      Array.from(mediaMaps.extraTracksByUri.values()).find((t) => t.id === ref.id || t.uri === ref.id);
     title = tr?.name ?? ref.id;
     subtitle = tr ? `${tr.artistNames.join(', ')} · ${tr.albumName}` : 'Track';
     spotifyUrl = tr?.spotifyUrl ?? spotifyUrl;
+    imageUrl = tr?.imageUrl ?? (tr ? mediaMaps.trackImageByUri.get(tr.uri) : mediaMaps.trackImageByUri.get(ref.id));
     metadataBadges = [
       ...(tr?.genres ?? []),
       tr ? `${tr.releaseYear}` : '',
@@ -962,10 +1042,15 @@ export function computeEntityStats(
       .filter((p) => p.items.some((i) => i.uri === tr?.uri || i.uri === ref.id))
       .map((p) => ({ id: p.id, name: p.name }));
   } else if (ref.type === 'artist') {
-    const art = library.followedArtists.find((a) => a.id === ref.id || a.name.toLowerCase() === ref.id.toLowerCase());
+    const art =
+      library.followedArtists.find((a) => a.id === ref.id || a.name.toLowerCase() === ref.id.toLowerCase()) ??
+      Array.from(mediaMaps.extraArtistsByName.values()).find(
+        (a) => a.id === ref.id || a.name.toLowerCase() === ref.id.toLowerCase(),
+      );
     title = art?.name ?? ref.id.replace(/^art_/, '');
     subtitle = art?.genres.join(' · ') || 'Artist';
     spotifyUrl = art?.spotifyUrl ?? spotifyUrl;
+    imageUrl = art?.imageUrl ?? mediaMaps.artistImageByName.get(title.toLowerCase());
     metadataBadges = [
       ...(art?.genres ?? []),
       art?.era ? `${art.era} Era` : '',
@@ -979,9 +1064,15 @@ export function computeEntityStats(
       .map((p) => ({ id: p.id, name: p.name }));
   } else if (ref.type === 'album') {
     const alb = library.savedAlbums.find((a) => a.id === ref.id || a.name.toLowerCase() === ref.id.toLowerCase());
-    title = alb?.name ?? ref.id;
-    subtitle = alb ? `${alb.artistName} · ${alb.releaseYear}` : 'Album';
+    const matchedTrack = Array.from(mediaMaps.extraTracksByUri.values()).find((t) => t.albumId === ref.id);
+    title = alb?.name ?? matchedTrack?.albumName ?? ref.id;
+    subtitle = alb
+      ? `${alb.artistName} · ${alb.releaseYear}`
+      : matchedTrack
+        ? `${matchedTrack.artistNames[0]} · ${matchedTrack.releaseYear}`
+        : 'Album';
     spotifyUrl = alb?.spotifyUrl ?? spotifyUrl;
+    imageUrl = alb?.imageUrl ?? matchedTrack?.imageUrl;
     metadataBadges = alb ? [...alb.genres, `${alb.totalTracks} tracks`] : [];
     matchingEvents = streams.filter(
       (ev) => ev.contentType === 'music' && ev.albumName?.toLowerCase() === title.toLowerCase(),
@@ -992,6 +1083,7 @@ export function computeEntityStats(
     title = show?.name ?? ref.id;
     subtitle = show ? `${show.publisher} · ${show.category}` : 'Podcast Show';
     spotifyUrl = show?.spotifyUrl ?? spotifyUrl;
+    imageUrl = show?.imageUrl ?? mediaMaps.showImageByName.get(title.toLowerCase());
     description = show?.description;
     metadataBadges = show ? [show.category, `~${show.avgEpisodeMin}m avg`, `${show.totalEpisodes} episodes`] : [];
     matchingEvents = streams.filter(
@@ -1003,6 +1095,7 @@ export function computeEntityStats(
     title = ep?.name ?? ref.id;
     subtitle = ep ? `${ep.showName} · ${ep.publisher}` : 'Podcast Episode';
     spotifyUrl = ep?.spotifyUrl ?? spotifyUrl;
+    imageUrl = ep?.imageUrl ?? mediaMaps.episodeImageByUri.get(ep?.uri ?? ref.id);
     description = ep?.description;
     if (ep) {
       const pct = Math.round((ep.resumePoint.resumePositionMs / Math.max(1, ep.durationMs)) * 100);
@@ -1022,6 +1115,7 @@ export function computeEntityStats(
     title = pl?.name ?? ref.id;
     subtitle = pl ? `By ${pl.ownerName} · ${pl.items.length} items` : 'Playlist';
     spotifyUrl = pl?.spotifyUrl ?? spotifyUrl;
+    imageUrl = pl?.coverDataUrl;
     description = pl?.description;
     const health = pl ? computePlaylistHealth(pl, streams) : null;
     metadataBadges = health
@@ -1051,6 +1145,7 @@ export function computeEntityStats(
     spotifyUrl,
     seed: ref.id,
     kind,
+    imageUrl,
     totalStreams: matchingEvents.length,
     totalMinutes: Math.round(totalMs / 60_000),
     skipRatePct: matchingEvents.length > 0 ? Math.round((skips / matchingEvents.length) * 100) : 0,

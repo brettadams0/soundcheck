@@ -7,13 +7,29 @@ import { formatMinutesHuman, formatShortDate } from '../utils/format';
 import { useEscapeKey } from '../utils/useEscapeKey';
 
 export const EntityDetailDrawer: React.FC = () => {
-  const { activeEntity, closeEntity, streams, library, startAudition, openEntity } = useSoundcheck();
+  const { activeEntity, closeEntity, streams, library, liveAnalyticsData, startAudition, openEntity } = useSoundcheck();
   useEscapeKey(Boolean(activeEntity), closeEntity);
 
   const stats = useMemo(() => {
     if (!activeEntity) return null;
-    return computeEntityStats(activeEntity, streams, library);
-  }, [activeEntity, streams, library]);
+    return computeEntityStats(activeEntity, streams, library, liveAnalyticsData);
+  }, [activeEntity, streams, library, liveAnalyticsData]);
+
+  const resolvedUri = useMemo(() => {
+    if (!activeEntity) return '';
+    if (activeEntity.id.startsWith('spotify:')) return activeEntity.id;
+    if (activeEntity.type === 'track') {
+      const tr =
+        library.likedTracks.find((t) => t.id === activeEntity.id) ??
+        library.playlists.flatMap((p) => p.items).find((i) => i.track?.id === activeEntity.id)?.track;
+      return tr?.uri ?? `spotify:track:${activeEntity.id}`;
+    }
+    if (activeEntity.type === 'episode') {
+      const ep = library.savedEpisodes.find((e) => e.id === activeEntity.id);
+      return ep?.uri ?? `spotify:episode:${activeEntity.id}`;
+    }
+    return activeEntity.id;
+  }, [activeEntity, library]);
 
   if (!activeEntity || !stats) return null;
 
@@ -33,7 +49,13 @@ export const EntityDetailDrawer: React.FC = () => {
       <div className="drawer-panel">
         <div className="drawer-header">
           <div className="row min-w-0">
-            <SleeveArt seed={stats.seed} label={stats.title} kind={stats.kind} size={54} />
+            <SleeveArt
+              seed={stats.seed}
+              label={stats.title}
+              imageUrl={stats.imageUrl}
+              kind={stats.kind}
+              size={54}
+            />
             <div className="min-w-0">
               <div className="section-label">{stats.type}</div>
               <h2 id="entity-drawer-title" className="card-title truncate" style={{ marginTop: 2 }}>
@@ -65,15 +87,15 @@ export const EntityDetailDrawer: React.FC = () => {
 
           <div className="grid-2" style={{ gap: 10 }}>
             <div className="card card-compact">
-              <div className="section-label">Listening Time</div>
-              <div className="kpi-value" style={{ fontSize: '1.35rem', marginTop: 4 }}>
+              <div className="section-label">Listening time</div>
+              <div className="kpi-value" style={{ fontSize: '1.3rem', marginTop: 4 }}>
                 {formatMinutesHuman(stats.totalMinutes)}
               </div>
               <div className="text-xs muted">{stats.totalStreams} plays logged</div>
             </div>
             <div className="card card-compact">
               <div className="section-label">Completion</div>
-              <div className="kpi-value" style={{ fontSize: '1.35rem', marginTop: 4 }}>
+              <div className="kpi-value" style={{ fontSize: '1.3rem', marginTop: 4 }}>
                 {100 - stats.skipRatePct}%
               </div>
               <div className="text-xs muted">{stats.skipRatePct}% skip rate</div>
@@ -82,7 +104,7 @@ export const EntityDetailDrawer: React.FC = () => {
 
           <div className="card card-compact stack-sm">
             <div className="row-between">
-              <span className="section-label">Personal Timeline</span>
+              <span className="section-label">Timeline</span>
               <span className="font-mono text-xs muted">
                 {stats.firstPlayed ? formatShortDate(stats.firstPlayed) : '—'} →{' '}
                 {stats.lastPlayed ? formatShortDate(stats.lastPlayed) : '—'}
@@ -100,6 +122,7 @@ export const EntityDetailDrawer: React.FC = () => {
                       background: stats.kind === 'podcast' ? 'var(--accent-podcast)' : 'var(--accent-music)',
                       borderRadius: 2,
                       opacity: 0.85,
+                      transition: 'height 220ms var(--ease-out)',
                     }}
                   />
                 ))}
@@ -111,7 +134,7 @@ export const EntityDetailDrawer: React.FC = () => {
 
           {stats.playlistsContaining.length > 0 && (
             <div className="stack-sm">
-              <div className="section-label">Appears In Playlists</div>
+              <div className="section-label">In playlists</div>
               <div className="row-wrap">
                 {stats.playlistsContaining.map((pl) => (
                   <button
@@ -136,13 +159,14 @@ export const EntityDetailDrawer: React.FC = () => {
               onClick={() =>
                 startAudition({
                   id: activeEntity.id,
-                  uri: activeEntity.id,
+                  uri: resolvedUri,
                   title: stats.title,
                   subtitle: stats.subtitle,
                   type: activeEntity.type === 'episode' ? 'episode' : 'track',
                   durationMs: 210_000,
                   spotifyUrl: stats.spotifyUrl,
                   seed: stats.seed,
+                  imageUrl: stats.imageUrl,
                 })
               }
             >

@@ -221,20 +221,18 @@ export const SharePage: React.FC = () => {
     <div className="stack-lg">
       <header className="page-header">
         <div>
-          <div className="page-kicker">Editorial Artifacts · Zero-Server Taste Compatibility</div>
-          <h1 className="page-title">Personalization &amp; Share Studio</h1>
+          <h1 className="page-title">Share Studio</h1>
           <p className="page-subtitle">
-            Decode your Audio Persona with factual receipts, print CORS-safe 2x PNG &amp; SVG artifacts across 5 templates, flip through your 6-slide Mini-Wrapped Story Deck, or compare Taste Codes with a friend.
+            Review your listening persona with stats behind it, export crisp 2x PNG or SVG cards across 5 templates, step through a 6-slide summary, or compare taste codes with a friend.
           </p>
         </div>
       </header>
 
-      {/* Audio Persona & Listening DNA Card + Show My Receipts + Friendly Liner-Note Critique */}
+      {/* Audio Persona & Stats */}
       <section className="card stack-md" aria-labelledby="persona-heading">
         <div className="row-between" style={{ flexWrap: 'wrap' }}>
           <div>
-            <div className="section-label">Audio Persona &amp; Listening DNA</div>
-            <h2 id="persona-heading" className="page-title" style={{ fontSize: '2rem', marginTop: 4 }}>
+            <h2 id="persona-heading" className="page-title" style={{ fontSize: '1.65rem' }}>
               {persona.archetype}
             </h2>
             <p className="page-subtitle" style={{ marginTop: 4 }}>{persona.tagline}</p>

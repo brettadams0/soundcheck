@@ -18,12 +18,12 @@ function prefersReducedMotion(): boolean {
  */
 export const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
   value,
-  durationMs = 520,
+  durationMs = 240,
   format = (n) => Math.round(n).toLocaleString(),
   className,
 }) => {
-  const [display, setDisplay] = useState<number>(() => (prefersReducedMotion() ? value : 0));
-  const prevRef = useRef<number>(prefersReducedMotion() ? value : 0);
+  const [display, setDisplay] = useState<number>(value);
+  const prevRef = useRef<number>(value);
 
   useEffect(() => {
     if (prefersReducedMotion()) {

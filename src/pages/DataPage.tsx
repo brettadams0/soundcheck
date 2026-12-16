@@ -2,16 +2,18 @@ import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Database,
   FileArchive,
-  KeyRound,
+  LogIn,
+  LogOut,
   RefreshCw,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
-import { getCanonicalRedirectUri, startPkceLogin } from '../data/auth';
+import { getCanonicalRedirectUri } from '../data/auth';
 import { formatNumber, formatShortDate } from '../utils/format';
 
 export const DataPage: React.FC = () => {
@@ -19,6 +21,7 @@ export const DataPage: React.FC = () => {
     dataMode,
     switchDataMode,
     resetDemoStudio,
+    profile,
     streams,
     library,
     importSummary,
@@ -28,8 +31,15 @@ export const DataPage: React.FC = () => {
     importFiles,
     purgeVault,
     auth,
+    hasEnvClientId,
     setClientId,
+    signInWithSpotify,
     disconnectLive,
+    refreshLiveSync,
+    isSyncingLive,
+    syncProgress,
+    liveAnalyticsScope,
+    setLiveAnalyticsScope,
     musicBrainzEnabled,
     setMusicBrainzEnabled,
     pushToast,
@@ -46,18 +56,17 @@ export const DataPage: React.FC = () => {
   };
 
   const handleConnectLive = async () => {
-    try {
-      setClientId(clientIdDraft);
-      await startPkceLogin(clientIdDraft);
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to launch Spotify login.');
+    const activeId = clientIdDraft.trim() || auth.clientId.trim();
+    if (clientIdDraft.trim()) {
+      setClientId(clientIdDraft.trim());
     }
+    await signInWithSpotify(activeId);
   };
 
   const copyRedirectUri = async () => {
     try {
       await navigator.clipboard.writeText(redirectUri);
-      pushToast('Copied canonical Redirect URI to clipboard.');
+      pushToast('Copied redirect URI.');
     } catch {
       pushToast(`Redirect URI: ${redirectUri}`);
     }
@@ -67,24 +76,28 @@ export const DataPage: React.FC = () => {
     ? Object.values(importSummary.piiFieldsStripped).reduce((a, b) => a + b, 0)
     : 0;
 
+  const showAdvancedOpenByDefault = !hasEnvClientId || auth.status === 'allowlist_blocked';
+  const syncPct = syncProgress
+    ? Math.min(100, Math.round((syncProgress.completedSteps / Math.max(1, syncProgress.totalSteps)) * 100))
+    : 0;
+
   return (
     <div className="stack-lg">
       <header className="page-header">
         <div>
-          <div className="page-kicker">Triple-Mode Unified Data Engine · 100% Client-Side</div>
-          <h1 className="page-title">Data Hub, Export Vault &amp; Spotify Connect</h1>
+          <h1 className="page-title">Data &amp; Spotify Connection</h1>
           <p className="page-subtitle">
-            Switch seamlessly between the Interactive Demo Studio, unlimited Local Export ZIP/JSON analysis (zero login, PII stripped before saving), and Live Spotify PKCE OAuth with BYO Client ID.
+            Sign in with your Spotify account, upload a local Spotify export ZIP, or explore the sample library. Everything runs in your browser.
           </p>
         </div>
         <div className="page-actions">
           <button
             type="button"
-            className={`btn btn-sm ${dataMode === 'demo' ? 'btn-primary' : ''}`}
-            onClick={() => void switchDataMode('demo')}
-            data-testid="switch-mode-demo"
+            className={`btn btn-sm ${dataMode === 'live' ? 'btn-spotify' : ''}`}
+            onClick={() => void switchDataMode('live')}
+            disabled={auth.status !== 'connected'}
           >
-            Demo Studio
+            Live Spotify
           </button>
           <button
             type="button"
@@ -97,49 +110,182 @@ export const DataPage: React.FC = () => {
           </button>
           <button
             type="button"
-            className={`btn btn-sm ${dataMode === 'live' ? 'btn-ink' : ''}`}
-            onClick={() => void switchDataMode('live')}
-            disabled={auth.status !== 'connected'}
+            className={`btn btn-sm ${dataMode === 'demo' ? 'btn-ink' : ''}`}
+            onClick={() => void switchDataMode('demo')}
+            data-testid="switch-mode-demo"
           >
-            Live Spotify
+            Sample Data
           </button>
         </div>
       </header>
 
       <div className="grid-3">
-        {/* Mode A: Interactive Demo Studio */}
+        {/* Live Spotify Account */}
         <section className="card stack-md">
           <div className="row-between">
-            <span className="badge badge-brass">Mode A · Instant Default</span>
-            {dataMode === 'demo' && <span className="badge badge-ok">Active</span>}
+            <h2 className="card-title">Spotify Account</h2>
+            {auth.status === 'connected' && <span className="badge badge-ok">Connected</span>}
           </div>
-          <h2 className="card-title">Interactive Demo Studio</h2>
           <p className="text-sm muted">
-            Deterministic 2022–2026 listening tape with 4,680+ music &amp; podcast streams, 230+ Liked Songs (with stale, exact/ISRC/fuzzy dupes, orphans, and unavailable cuts), 12 playlists, 16 shows, and 48 saved episodes.
+            Connect directly with Spotify PKCE OAuth to load your top charts, recent plays, liked songs, playlists, and podcast queue — and apply safe edits with undo.
           </p>
-          <div className="callout">
-            <div className="stack-sm">
-              <div className="text-xs font-mono">
-                Streams: {formatNumber(streams.length)} · Likes: {library.likedTracks.length} · Playlists: {library.playlists.length}
+
+          {auth.status === 'connected' ? (
+            <div className="callout callout-ok">
+              <div className="stack-sm flex-1">
+                <strong className="text-sm">Signed in as {profile.displayName}</strong>
+                <span className="text-xs muted">
+                  Tokens stay in your browser and refresh automatically.
+                </span>
               </div>
-              <div className="text-xs muted">All mutations, Dry-Run Diffs &amp; 1-click Undo work identically here.</div>
             </div>
+          ) : null}
+
+          {isSyncingLive && syncProgress && (
+            <div className="callout">
+              <div className="stack-sm flex-1">
+                <div className="row-between text-xs">
+                  <span>{syncProgress.stage}</span>
+                  <span className="font-mono">{syncPct}%</span>
+                </div>
+                <div className="progress-track">
+                  <div className="progress-fill ok" style={{ width: `${syncPct}%` }} />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {auth.status === 'allowlist_blocked' && (
+            <div className="callout callout-warn" role="alert">
+              <AlertTriangle size={18} style={{ flexShrink: 0 }} />
+              <div className="stack-sm">
+                <strong>Spotify app allowlist limit</strong>
+                <p className="text-xs">
+                  This app is in Spotify development mode, so only allowlisted accounts can sign in directly. You can upload your Spotify export ZIP next door (works for anyone) or plug in your own free Spotify Client ID below.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {auth.status === 'error' && auth.errorMessage && (
+            <div className="callout callout-danger" role="alert">
+              <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+              <span className="text-xs">{auth.errorMessage}</span>
+            </div>
+          )}
+
+          <div className="row-wrap">
+            {auth.status === 'connected' ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-spotify"
+                  onClick={() => void refreshLiveSync()}
+                  disabled={isSyncingLive}
+                >
+                  <RefreshCw size={14} />
+                  {isSyncingLive ? 'Syncing…' : 'Sync now'}
+                </button>
+                <button type="button" className="btn" onClick={disconnectLive} data-testid="disconnect-live-btn">
+                  <LogOut size={14} />
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-spotify"
+                onClick={() => void handleConnectLive()}
+                disabled={!clientIdDraft.trim() && !auth.clientId.trim()}
+                data-testid="pkce-connect-btn"
+              >
+                <LogIn size={15} />
+                Sign in with Spotify
+              </button>
+            )}
           </div>
-          <button type="button" className="btn" onClick={resetDemoStudio} data-testid="reset-demo-btn">
-            <RefreshCw size={15} />
-            Reset Demo Studio Seed
-          </button>
+
+          {dataMode === 'live' && hasExportVault && (
+            <div className="callout">
+              <div className="stack-sm flex-1">
+                <strong className="text-xs">Hybrid mode available</strong>
+                <span className="text-xs muted">
+                  Combine your live Spotify library with your local export archive for multi-year charts.
+                </span>
+                <div className="tabs" style={{ alignSelf: 'flex-start' }}>
+                  <button
+                    type="button"
+                    className={`tab-btn ${liveAnalyticsScope === 'live_api' ? 'active' : ''}`}
+                    onClick={() => void setLiveAnalyticsScope('live_api')}
+                  >
+                    Live API
+                  </button>
+                  <button
+                    type="button"
+                    className={`tab-btn ${liveAnalyticsScope === 'hybrid_export' ? 'active' : ''}`}
+                    onClick={() => void setLiveAnalyticsScope('hybrid_export')}
+                  >
+                    Hybrid Archive
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <details
+            className="advanced-disclosure"
+            open={showAdvancedOpenByDefault}
+            data-testid="byo-client-disclosure"
+          >
+            <summary>
+              <span>Advanced: Self-hosted Spotify Client ID</span>
+              <ChevronDown size={14} />
+            </summary>
+            <div className="stack-sm">
+              <div className="field">
+                <label className="field-label" htmlFor="byo-client-id">Spotify Client ID</label>
+                <input
+                  id="byo-client-id"
+                  className="input font-mono text-xs"
+                  placeholder="Paste Client ID from developer.spotify.com"
+                  value={clientIdDraft}
+                  onChange={(e) => {
+                    setClientIdDraft(e.target.value);
+                    setClientId(e.target.value);
+                  }}
+                />
+              </div>
+
+              <div className="field">
+                <span className="field-label">Redirect URI (add to Spotify Dashboard)</span>
+                <div className="row">
+                  <input
+                    type="text"
+                    readOnly
+                    value={redirectUri}
+                    className="input font-mono text-xs"
+                    aria-label="Canonical Spotify Redirect URI"
+                  />
+                  <button type="button" className="btn btn-icon" onClick={() => void copyRedirectUri()} aria-label="Copy redirect URI">
+                    <Copy size={14} />
+                  </button>
+                </div>
+                <span className="text-xs muted">
+                  Local dev uses <code>127.0.0.1</code> (Spotify rejects <code>localhost</code>).
+                </span>
+              </div>
+            </div>
+          </details>
         </section>
 
-        {/* Mode B: Local Export Analyzer */}
+        {/* Local Export ZIP / JSON */}
         <section className="card stack-md">
           <div className="row-between">
-            <span className="badge badge-podcast">Mode B · Unlimited Public Visitors</span>
+            <h2 className="card-title">Spotify Export ZIP</h2>
             {dataMode === 'export' && <span className="badge badge-ok">Active</span>}
           </div>
-          <h2 className="card-title">Local Export Analyzer</h2>
           <p className="text-sm muted">
-            Drop your Spotify <code>my_spotify_data.zip</code> or JSON files (<code>Streaming_History_Audio_*.json</code>, <code>endsong_*.json</code>, <code>StreamingHistory_*.json</code>, <code>YourLibrary.json</code>, <code>Playlist*.json</code>, <code>Marquee.json</code>, <code>Inferences.json</code>).
+            Drop <code>my_spotify_data.zip</code> or Extended Streaming History JSON files. Works without signing in — or pair it with a live Spotify session for full multi-year history.
           </p>
 
           <div
@@ -162,12 +308,12 @@ export const DataPage: React.FC = () => {
             }}
             data-testid="export-dropzone"
           >
-            <FileArchive size={28} style={{ color: 'var(--accent-podcast)', marginBottom: 8 }} />
+            <FileArchive size={26} style={{ color: 'var(--accent-podcast)', marginBottom: 8 }} />
             <div style={{ fontWeight: 600 }}>
-              {isImporting ? 'Parsing off-main-thread with fflate Web Worker…' : 'Drop Spotify ZIP or JSON files here'}
+              {isImporting ? 'Reading files in a Web Worker…' : 'Drop Spotify ZIP or JSON files here'}
             </div>
             <div className="text-xs muted" style={{ marginTop: 4 }}>
-              100% browser-local · Never uploaded · PII stripped before IndexedDB save
+              Parsed locally · Never uploaded · PII stripped before saving
             </div>
             <input
               ref={fileInputRef}
@@ -192,137 +338,83 @@ export const DataPage: React.FC = () => {
               <ShieldCheck size={18} style={{ flexShrink: 0, marginTop: 2 }} />
               <div className="stack-sm">
                 <strong className="text-sm">
-                  Vault Ready: {formatNumber(importSummary.totalEventsKept)} streams kept ({importSummary.duplicatesRemoved} overlap dupes removed)
+                  {formatNumber(importSummary.totalEventsKept)} streams kept ({importSummary.duplicatesRemoved} overlap dupes removed)
                 </strong>
                 <span className="text-xs font-mono">
                   {importSummary.musicEvents} music · {importSummary.podcastEvents} podcasts · {formatShortDate(importSummary.dateMin)} → {formatShortDate(importSummary.dateMax)}
                 </span>
                 <span className="text-xs">
-                  PII Stripped before IndexedDB persistence: <strong>{piiTotal} fields</strong> (<code>ip_addr</code>, <code>user_agent_decrypted</code>, <code>username</code>).
+                  Stripped <strong>{piiTotal} fields</strong> (<code>ip_addr</code>, <code>user_agent_decrypted</code>, <code>username</code>) before saving to IndexedDB.
                 </span>
               </div>
             </div>
           )}
         </section>
 
-        {/* Mode C: Live Spotify Account (PKCE + BYO Client ID) */}
+        {/* Sample Library */}
         <section className="card stack-md">
           <div className="row-between">
-            <span className="badge badge-music">Mode C · Dec 2026 PKCE S256</span>
-            {auth.status === 'connected' && <span className="badge badge-ok">Connected</span>}
+            <h2 className="card-title">Sample Library</h2>
+            {dataMode === 'demo' && <span className="badge badge-ok">Active</span>}
           </div>
-          <h2 className="card-title">Live Spotify Account</h2>
           <p className="text-sm muted">
-            Because Spotify’s Dec 2026 Personal Tier limits new apps to the owner + 5 allowlisted users, you can enter your own free Spotify Developer Client ID (stored only in your browser).
+            A built-in 2022–2026 listening archive with 4,680+ music and podcast plays, liked songs, duplicate tracks, 12 playlists, 16 shows, and 48 saved episodes.
           </p>
-
-          <div className="field">
-            <label className="field-label" htmlFor="byo-client-id">Spotify Client ID (BYO or Env)</label>
-            <input
-              id="byo-client-id"
-              className="input font-mono"
-              placeholder="e.g. 4a8f12c9b3e04f…"
-              value={clientIdDraft}
-              onChange={(e) => setClientIdDraft(e.target.value)}
-            />
-          </div>
-
-          <div className="field">
-            <span className="field-label">Canonical Redirect URI (add to Spotify Dashboard)</span>
-            <div className="row">
-              <input
-                type="text"
-                readOnly
-                value={redirectUri}
-                className="input font-mono text-xs"
-                aria-label="Canonical Spotify Redirect URI"
-              />
-              <button type="button" className="btn btn-icon" onClick={() => void copyRedirectUri()} aria-label="Copy redirect URI">
-                <Copy size={14} />
-              </button>
-            </div>
-            <span className="text-xs muted">
-              Local dev uses <code>http://127.0.0.1:5173/</code> (never <code>localhost</code>); production uses <code>https://brettadams.ca/soundcheck/</code>.
-            </span>
-          </div>
-
-          {auth.status === 'allowlist_blocked' && (
-            <div className="callout callout-warn" role="alert">
-              <AlertTriangle size={18} style={{ flexShrink: 0 }} />
-              <div className="stack-sm">
-                <strong>HTTP 403 — Spotify Personal Tier Allowlist Limit</strong>
-                <p className="text-xs">
-                  Your Spotify account is not in this Client ID’s 5-user allowlist. Create a free app at developer.spotify.com, paste your own Client ID above, or use Local Export Analyzer (Mode B) with zero limits!
-                </p>
+          <div className="callout">
+            <div className="stack-sm">
+              <div className="text-xs font-mono">
+                Plays: {formatNumber(streams.length)} · Likes: {library.likedTracks.length} · Playlists: {library.playlists.length}
               </div>
+              <div className="text-xs muted">Every dry-run diff, playlist tool, and undo snapshot works identically here.</div>
             </div>
-          )}
-
-          {auth.status === 'error' && auth.errorMessage && (
-            <div className="callout callout-danger" role="alert">
-              <AlertTriangle size={16} />
-              <span className="text-xs">{auth.errorMessage}</span>
-            </div>
-          )}
-
-          <div className="row-wrap">
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => void handleConnectLive()}
-              disabled={!clientIdDraft.trim()}
-              data-testid="pkce-connect-btn"
-            >
-              <KeyRound size={15} />
-              Connect with PKCE S256
+          </div>
+          <div>
+            <button type="button" className="btn" onClick={resetDemoStudio} data-testid="reset-demo-btn">
+              <RefreshCw size={14} />
+              Reset sample library
             </button>
-            {auth.status === 'connected' && (
-              <button type="button" className="btn" onClick={disconnectLive}>
-                Disconnect
-              </button>
-            )}
           </div>
         </section>
       </div>
 
-      {/* Vault Management & Optional Enrichment */}
+      {/* Browser Storage & Optional Enrichment */}
       <section className="grid-2">
         <div className="card stack-md">
           <div className="row-between">
             <div>
-              <div className="section-label">Browser Storage · soundcheckDB</div>
-              <h2 className="card-title" style={{ marginTop: 4 }}>IndexedDB Privacy Vault</h2>
+              <h2 className="card-title">Browser storage</h2>
+              <p className="card-subtitle">IndexedDB privacy vault</p>
             </div>
             <Database size={18} className="muted" />
           </div>
           <p className="text-sm muted">
-            All imported listening archives, virtual playlist folders, pinned playlists, and Undo snapshots stay strictly inside your browser’s IndexedDB. Zero server database, zero tracking.
+            Imported archives, virtual folders, pinned playlists, and undo snapshots stay in your browser’s IndexedDB. Nothing is sent to a server.
           </p>
           <div className="row-wrap">
             <span className="badge">
               <CheckCircle2 size={12} />
-              2015–2022 Skipped Heuristic Active
+              2015–2022 skip heuristic
             </span>
             <span className="badge">
               <ShieldCheck size={12} />
-              IP &amp; User-Agent Stripped
+              IP &amp; user-agent stripped
             </span>
           </div>
           <div>
             <button type="button" className="btn btn-danger btn-sm" onClick={() => void purgeVault()} data-testid="purge-vault-btn">
               <Trash2 size={14} />
-              Purge Local Vault &amp; Reset
+              Clear local vault
             </button>
           </div>
         </div>
 
         <div className="card stack-md">
           <div>
-            <div className="section-label">2026 Personal Tier Enrichment</div>
-            <h2 className="card-title" style={{ marginTop: 4 }}>Optional MusicBrainz ISRC Lookup</h2>
+            <h2 className="card-title">MusicBrainz ISRC lookup</h2>
+            <p className="card-subtitle">Optional tag enrichment</p>
           </div>
           <p className="text-sm muted">
-            Spotify Personal Tier tokens no longer expose <code>/audio-features</code> or guarantee <code>Artist.genres</code>. Soundcheck derives sonic profiles locally via taxonomy &amp; era signals, and can optionally enrich missing tags via public MusicBrainz ISRC lookup.
+            Soundcheck estimates sonic profiles locally from genre tags, release era, and track length. Enable optional public MusicBrainz lookups if you want extra genre tags for unlabelled tracks.
           </p>
           <label className="row" style={{ cursor: 'pointer' }}>
             <input
@@ -330,7 +422,7 @@ export const DataPage: React.FC = () => {
               checked={musicBrainzEnabled}
               onChange={(e) => setMusicBrainzEnabled(e.target.checked)}
             />
-            <span className="text-sm">Enable optional MusicBrainz ISRC metadata enrichment</span>
+            <span className="text-sm">Enable optional MusicBrainz ISRC metadata lookup</span>
           </label>
         </div>
       </section>

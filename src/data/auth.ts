@@ -8,6 +8,13 @@ const KEY_PKCE_VERIFIER = 'soundcheck_pkce_verifier';
 const KEY_PKCE_STATE = 'soundcheck_pkce_state';
 const KEY_TOKEN_BUNDLE = 'soundcheck_token_bundle';
 
+export interface StoredTokenBundle {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt: number;
+  clientId?: string;
+}
+
 export const SPOTIFY_SCOPES = [
   'user-read-private',
   'user-read-recently-played',
@@ -38,25 +45,49 @@ export function getCanonicalRedirectUri(): string {
   return `${protocol}//${hostname}${port ? `:${port}` : ''}${base}`;
 }
 
-export function getSavedClientId(): string {
+export function getEnvClientId(): string {
+  return ((import.meta.env?.VITE_SPOTIFY_CLIENT_ID as string | undefined) ?? '').trim();
+}
+
+export function getByoClientId(): string {
   try {
-    const stored = localStorage.getItem(KEY_CLIENT_ID)?.trim();
-    if (stored) return stored;
+    return localStorage.getItem(KEY_CLIENT_ID)?.trim() ?? '';
   } catch {
-    // ignore storage failures
+    return '';
   }
-  const envId = (import.meta.env?.VITE_SPOTIFY_CLIENT_ID as string | undefined)?.trim();
-  return envId || '';
+}
+
+export function getSavedClientId(): string {
+  return getByoClientId() || getEnvClientId();
 }
 
 export function saveClientId(clientId: string): void {
   try {
     const clean = clientId.trim();
-    if (clean) localStorage.setItem(KEY_CLIENT_ID, clean);
-    else localStorage.removeItem(KEY_CLIENT_ID);
+    const envId = getEnvClientId();
+    if (clean && clean !== envId) {
+      localStorage.setItem(KEY_CLIENT_ID, clean);
+    } else {
+      localStorage.removeItem(KEY_CLIENT_ID);
+    }
   } catch {
-    // ignore
+    // ignore storage failures
   }
+}
+
+export function saveTokenBundle(bundle: StoredTokenBundle): void {
+  try {
+    const serialized = JSON.stringify(bundle);
+    localStorage.setItem(KEY_TOKEN_BUNDLE, serialized);
+    sessionStorage.setItem(KEY_TOKEN_BUNDLE, serialized);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+export function needsTokenRefresh(auth: AuthState, bufferMs = 60_000): boolean {
+  if (auth.status !== 'connected' || !auth.expiresAt) return false;
+  return auth.expiresAt <= Date.now() + bufferMs;
 }
 
 function base64UrlEncode(bytes: Uint8Array): string {
@@ -90,6 +121,8 @@ export async function buildPkceAuthorizeUrl(clientId: string): Promise<{
   try {
     sessionStorage.setItem(KEY_PKCE_VERIFIER, verifier);
     sessionStorage.setItem(KEY_PKCE_STATE, state);
+    localStorage.setItem(KEY_PKCE_VERIFIER, verifier);
+    localStorage.setItem(KEY_PKCE_STATE, state);
   } catch {
     // ignore
   }
@@ -120,16 +153,15 @@ export async function startPkceLogin(clientId: string): Promise<void> {
 }
 
 export function loadStoredAuth(): AuthState {
-  const clientId = getSavedClientId();
+  const savedClientId = getSavedClientId();
   try {
-    const raw = sessionStorage.getItem(KEY_TOKEN_BUNDLE);
+    const raw = localStorage.getItem(KEY_TOKEN_BUNDLE) ?? sessionStorage.getItem(KEY_TOKEN_BUNDLE);
     if (raw) {
-      const parsed = JSON.parse(raw) as {
-        accessToken: string;
-        refreshToken?: string;
-        expiresAt: number;
-      };
-      if (parsed.accessToken && parsed.expiresAt > Date.now() + 15_000) {
+      const parsed = JSON.parse(raw) as StoredTokenBundle;
+      const clientId = parsed.clientId || savedClientId;
+      const isFresh = Boolean(parsed.accessToken && parsed.expiresAt > Date.now() + 15_000);
+      const canRefresh = Boolean(parsed.refreshToken && clientId);
+      if (isFresh || canRefresh) {
         return {
           status: 'connected',
           clientId,
@@ -142,11 +174,14 @@ export function loadStoredAuth(): AuthState {
   } catch {
     // ignore
   }
-  return { status: 'disconnected', clientId };
+  return { status: 'disconnected', clientId: savedClientId };
 }
 
 export function clearStoredAuth(): void {
   try {
+    localStorage.removeItem(KEY_TOKEN_BUNDLE);
+    localStorage.removeItem(KEY_PKCE_VERIFIER);
+    localStorage.removeItem(KEY_PKCE_STATE);
     sessionStorage.removeItem(KEY_TOKEN_BUNDLE);
     sessionStorage.removeItem(KEY_PKCE_VERIFIER);
     sessionStorage.removeItem(KEY_PKCE_STATE);
@@ -156,10 +191,59 @@ export function clearStoredAuth(): void {
 }
 
 /**
+ * Exchanges a stored PKCE refresh_token for a fresh access_token (rotating refresh_token when Spotify sends one).
+ */
+export async function refreshAccessToken(
+  refreshToken: string,
+  clientId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<StoredTokenBundle> {
+  const cleanRefresh = refreshToken.trim();
+  const cleanClient = clientId.trim();
+  if (!cleanRefresh || !cleanClient) {
+    throw new Error('Missing refresh token or Spotify Client ID.');
+  }
+
+  const body = new URLSearchParams({
+    client_id: cleanClient,
+    grant_type: 'refresh_token',
+    refresh_token: cleanRefresh,
+  });
+
+  const resp = await fetchImpl(SPOTIFY_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+
+  if (!resp.ok) {
+    const txt = await resp.text();
+    throw new Error(`Spotify token refresh failed (HTTP ${resp.status}): ${txt.slice(0, 140)}`);
+  }
+
+  const json = (await resp.json()) as {
+    access_token: string;
+    refresh_token?: string;
+    expires_in: number;
+  };
+
+  const bundle: StoredTokenBundle = {
+    accessToken: json.access_token,
+    refreshToken: json.refresh_token || cleanRefresh,
+    expiresAt: Date.now() + (json.expires_in || 3600) * 1000,
+    clientId: cleanClient,
+  };
+  saveTokenBundle(bundle);
+  return bundle;
+}
+
+/**
  * Intercepts `?code=&state=` returned at app root (`https://brettadams.ca/soundcheck/` or `http://127.0.0.1:5173/`).
  * Exchanges the authorization code via PKCE and cleans the URL without reloading.
  */
-export async function handleOAuthCallbackIfPresent(): Promise<AuthState | null> {
+export async function handleOAuthCallbackIfPresent(
+  fetchImpl: typeof fetch = fetch,
+): Promise<AuthState | null> {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
   const code = params.get('code');
@@ -169,7 +253,7 @@ export async function handleOAuthCallbackIfPresent(): Promise<AuthState | null> 
   if (!code && !error) return null;
 
   // Clean query params from browser URL immediately
-  const cleanUrl = `${window.location.pathname}${window.location.hash || '#/data'}`;
+  const cleanUrl = `${window.location.pathname}${window.location.hash || '#/'}`;
   window.history.replaceState({}, document.title, cleanUrl);
 
   const clientId = getSavedClientId();
@@ -177,17 +261,31 @@ export async function handleOAuthCallbackIfPresent(): Promise<AuthState | null> 
     return {
       status: 'error',
       clientId,
-      errorMessage: `Spotify authorization returned: ${error}`,
+      errorMessage:
+        error === 'access_denied'
+          ? 'Spotify sign-in was cancelled.'
+          : `Spotify authorization returned: ${error}`,
     };
   }
 
-  const expectedState = sessionStorage.getItem(KEY_PKCE_STATE);
-  const verifier = sessionStorage.getItem(KEY_PKCE_VERIFIER);
+  let expectedState: string | null = null;
+  let verifier: string | null = null;
+  try {
+    expectedState = sessionStorage.getItem(KEY_PKCE_STATE) ?? localStorage.getItem(KEY_PKCE_STATE);
+    verifier = sessionStorage.getItem(KEY_PKCE_VERIFIER) ?? localStorage.getItem(KEY_PKCE_VERIFIER);
+    sessionStorage.removeItem(KEY_PKCE_STATE);
+    sessionStorage.removeItem(KEY_PKCE_VERIFIER);
+    localStorage.removeItem(KEY_PKCE_STATE);
+    localStorage.removeItem(KEY_PKCE_VERIFIER);
+  } catch {
+    // ignore
+  }
+
   if (!expectedState || state !== expectedState || !verifier) {
     return {
       status: 'error',
       clientId,
-      errorMessage: 'OAuth state verification failed. Please retry connecting from the Data Hub.',
+      errorMessage: 'Sign-in verification expired. Try signing in with Spotify again.',
     };
   }
 
@@ -200,7 +298,7 @@ export async function handleOAuthCallbackIfPresent(): Promise<AuthState | null> 
       code_verifier: verifier,
     });
 
-    const resp = await fetch(SPOTIFY_TOKEN_URL, {
+    const resp = await fetchImpl(SPOTIFY_TOKEN_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
@@ -221,17 +319,20 @@ export async function handleOAuthCallbackIfPresent(): Promise<AuthState | null> 
       expires_in: number;
     };
 
-    const bundle = {
+    const bundle: StoredTokenBundle = {
       accessToken: json.access_token,
       refreshToken: json.refresh_token,
-      expiresAt: Date.now() + json.expires_in * 1000,
+      expiresAt: Date.now() + (json.expires_in || 3600) * 1000,
+      clientId,
     };
-    sessionStorage.setItem(KEY_TOKEN_BUNDLE, JSON.stringify(bundle));
+    saveTokenBundle(bundle);
 
     return {
       status: 'connected',
       clientId,
-      ...bundle,
+      accessToken: bundle.accessToken,
+      refreshToken: bundle.refreshToken,
+      expiresAt: bundle.expiresAt,
     };
   } catch (err) {
     return {

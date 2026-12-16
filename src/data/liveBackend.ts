@@ -3,6 +3,10 @@ import type {
   Artist,
   Episode,
   LibrarySnapshot,
+  LiveAnalyticsData,
+  LiveRecentPlay,
+  LiveSyncProgress,
+  LiveTopRange,
   Playlist,
   PlaylistItem,
   Show,
@@ -15,6 +19,13 @@ import type { ISpotifyBackend, PlaybackState } from './backend';
 const API_BASE = 'https://api.spotify.com/v1';
 const UNIFIED_LIBRARY_CHUNK = 40; // December 2026 unified /v1/me/library cap
 const SEARCH_LIMIT_CAP = 10; // December 2026 Personal Tier search limit cap
+
+const MAX_LIKED_TRACKS = 2000;
+const MAX_PLAYLISTS = 200;
+const MAX_SAVED_EPISODES = 500;
+const MAX_FOLLOWED_SHOWS = 200;
+const MAX_FOLLOWED_ARTISTS = 200;
+const MAX_SAVED_ALBUMS = 200;
 
 export class SpotifyApiError extends Error {
   public readonly status: number;
@@ -30,6 +41,14 @@ export class SpotifyApiError extends Error {
     this.status = status;
     this.code = code;
   }
+}
+
+export interface LiveBackendOptions {
+  fetchImpl?: typeof fetch;
+  /** Optional proactive token provider (returns fresh access token, refreshing if near expiry). */
+  getAccessToken?: () => Promise<string>;
+  /** Called once on HTTP 401 to refresh the access token and retry the failed request. */
+  onUnauthorized?: () => Promise<string | null>;
 }
 
 interface RawSpotifyPlaylistEntry {
@@ -55,15 +74,19 @@ function chunkArray<T>(arr: T[], size: number): T[][] {
  * - POST /v1/me/playlists
  * - GET/POST/PUT/DELETE /v1/playlists/{id}/items?additional_types=track,episode
  * - Defensive entry.item ?? entry.track and playlist.items ?? playlist.tracks
+ * - GET /v1/me/player/recently-played?limit=50, /v1/me/top/tracks, /v1/me/top/artists
  * - GET /v1/search capped at limit=10
  * - GET /v1/me reading immutable account_id ?? id
  * - Safe 204 No Content on /v1/me/player
  * - Burst 429 (Retry-After, <= 3 retries) vs QUOTA_EXCEEDED 429 (halt immediately)
+ * - Automatic pre-expiry refresh & single 401 refresh retry
  */
 export class LiveSpotifyBackend implements ISpotifyBackend {
   public readonly mode = 'live' as const;
   private accessToken: string;
   private fetchImpl: typeof fetch;
+  private getAccessTokenHook?: () => Promise<string>;
+  private onUnauthorizedHook?: () => Promise<string | null>;
   private cachedSnapshot: LibrarySnapshot = {
     likedTracks: [],
     playlists: [],
@@ -74,16 +97,39 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
   };
   private cachedAccountId = '';
 
-  constructor(accessToken: string, fetchImpl: typeof fetch = fetch) {
+  constructor(
+    accessToken: string,
+    fetchOrOptions: typeof fetch | LiveBackendOptions = fetch,
+  ) {
     this.accessToken = accessToken;
-    this.fetchImpl = fetchImpl;
+    if (typeof fetchOrOptions === 'function') {
+      this.fetchImpl = fetchOrOptions;
+    } else {
+      this.fetchImpl = fetchOrOptions.fetchImpl ?? fetch;
+      this.getAccessTokenHook = fetchOrOptions.getAccessToken;
+      this.onUnauthorizedHook = fetchOrOptions.onUnauthorized;
+    }
+  }
+
+  public setAccessToken(token: string): void {
+    this.accessToken = token;
   }
 
   private async request<T>(
     path: string,
     init: RequestInit = {},
     attempt = 0,
+    retriedAuth = false,
   ): Promise<T> {
+    if (this.getAccessTokenHook && !retriedAuth) {
+      try {
+        const fresh = await this.getAccessTokenHook();
+        if (fresh) this.accessToken = fresh;
+      } catch {
+        // Fall through with existing token; 401 handler below will deal with expiry
+      }
+    }
+
     const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.accessToken}`,
@@ -101,13 +147,20 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     }
 
     if (resp.status === 401) {
-      throw new SpotifyApiError('Spotify session expired. Reconnect in Data Hub.', 401, 'UNAUTHORIZED');
+      if (!retriedAuth && this.onUnauthorizedHook) {
+        const refreshed = await this.onUnauthorizedHook();
+        if (refreshed) {
+          this.accessToken = refreshed;
+          return this.request<T>(path, init, attempt, true);
+        }
+      }
+      throw new SpotifyApiError('Your Spotify session expired. Sign in again to reconnect.', 401, 'UNAUTHORIZED');
     }
 
     if (resp.status === 403) {
       const txt = await resp.text();
       throw new SpotifyApiError(
-        `Access denied (HTTP 403). Spotify Personal Tier apps only allow the app owner + 5 allowlisted users. Use BYO Client ID or Local Export Analyzer instead. ${txt.slice(0, 120)}`,
+        `Spotify returned 403 for this account. Development-mode Spotify apps only allow the owner and allowlisted emails — drop your Spotify export ZIP or use your own Client ID instead. ${txt.slice(0, 120)}`,
         403,
         'ALLOWLIST_403',
       );
@@ -118,7 +171,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       // Distinguish hard QUOTA_EXCEEDED 429 from transient burst rate-limit
       if (text.toUpperCase().includes('QUOTA_EXCEEDED')) {
         throw new SpotifyApiError(
-          'Spotify Personal Tier daily quota exceeded (QUOTA_EXCEEDED). Operations halted immediately.',
+          'Spotify daily API quota exceeded (QUOTA_EXCEEDED). Sync halted immediately to protect your quota.',
           429,
           'QUOTA_EXCEEDED',
         );
@@ -127,7 +180,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
         const retrySec = Number(resp.headers.get('Retry-After') || '1');
         const waitMs = Math.min(5000, Math.max(250, retrySec * 1000));
         await new Promise((r) => setTimeout(r, waitMs));
-        return this.request<T>(path, init, attempt + 1);
+        return this.request<T>(path, init, attempt + 1, retriedAuth);
       }
       throw new SpotifyApiError('Spotify rate limit persisted after 3 retries.', 429, 'RATE_LIMIT');
     }
@@ -179,11 +232,30 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     };
   }
 
+  private mapArtist(raw: Record<string, unknown>, followed = false): Artist {
+    const id = String(raw.id ?? '');
+    const name = String(raw.name ?? 'Unknown Artist');
+    const images = Array.isArray(raw.images) ? (raw.images as { url?: string }[]) : [];
+    // 2026 compliance: never assume Artist.genres or popularity exist on Personal Tier
+    const rawGenres = Array.isArray(raw.genres) ? (raw.genres as string[]) : [];
+    return {
+      id,
+      uri: String(raw.uri ?? `spotify:artist:${id}`),
+      name,
+      genres: inferGenresFromMetadata(name, '', rawGenres),
+      followed,
+      obscurityHint: 52,
+      imageUrl: images[0]?.url,
+      spotifyUrl: `https://open.spotify.com/artist/${id}`,
+    };
+  }
+
   private mapEpisode(raw: Record<string, unknown>, addedAt?: string): Episode {
     const id = String(raw.id ?? raw.uri ?? Math.random());
     const show = (raw.show as Record<string, unknown> | undefined) ?? {};
     const rp = (raw.resume_point as Record<string, unknown> | undefined) ?? {};
-    const images = Array.isArray(raw.images) ? (raw.images as { url?: string }[]) : [];
+    const epImages = Array.isArray(raw.images) ? (raw.images as { url?: string }[]) : [];
+    const showImages = Array.isArray(show.images) ? (show.images as { url?: string }[]) : [];
 
     return {
       id,
@@ -201,7 +273,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
         resumePositionMs: Number(rp.resume_position_ms ?? 0),
       },
       saved: true,
-      imageUrl: images[0]?.url,
+      imageUrl: epImages[0]?.url ?? showImages[0]?.url,
       spotifyUrl: `https://open.spotify.com/episode/${id}`,
     };
   }
@@ -210,25 +282,28 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     const data = await this.request<Record<string, unknown>>('/me');
     // 2026 compliance: read immutable account_id first, falling back to id
     const accountId = String(data.account_id ?? data.id ?? 'spotify_user');
+    const images = Array.isArray(data.images) ? (data.images as { url?: string }[]) : [];
     this.cachedAccountId = accountId;
     return {
       accountId,
       displayName: String(data.display_name ?? accountId),
+      avatarUrl: images[0]?.url,
       country: typeof data.country === 'string' ? data.country : undefined,
       product: typeof data.product === 'string' ? data.product : undefined,
       externalUrl: (data.external_urls as { spotify?: string } | undefined)?.spotify,
     };
   }
 
-  public async getLikedTracks(): Promise<Track[]> {
+  public async getLikedTracks(onProgress?: (loaded: number) => void): Promise<Track[]> {
     const out: Track[] = [];
     let nextPath: string | null = '/me/tracks?limit=50';
-    while (nextPath && out.length < 500) {
+    while (nextPath && out.length < MAX_LIKED_TRACKS) {
       const page: { items?: { added_at?: string; track?: Record<string, unknown> }[]; next?: string | null } =
         await this.request(nextPath);
       for (const row of page.items ?? []) {
         if (row.track) out.push(this.mapTrack(row.track, row.added_at));
       }
+      onProgress?.(out.length);
       nextPath = page.next ?? null;
     }
     this.cachedSnapshot.likedTracks = out;
@@ -261,10 +336,10 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     return results;
   }
 
-  public async getPlaylists(): Promise<Playlist[]> {
+  public async getPlaylists(onProgress?: (loaded: number) => void): Promise<Playlist[]> {
     const out: Playlist[] = [];
     let nextPath: string | null = '/me/playlists?limit=50';
-    while (nextPath && out.length < 100) {
+    while (nextPath && out.length < MAX_PLAYLISTS) {
       const page: { items?: Record<string, unknown>[]; next?: string | null } =
         await this.request(nextPath);
       for (const raw of page.items ?? []) {
@@ -296,6 +371,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
           spotifyUrl: `https://open.spotify.com/playlist/${id}`,
         });
       }
+      onProgress?.(out.length);
       nextPath = page.next ?? null;
     }
     this.cachedSnapshot.playlists = out;
@@ -343,6 +419,11 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
         await this.request(nextPath);
       collected.push(...this.mapPlaylistEntries(page.items ?? []));
       nextPath = page.next ?? null;
+    }
+    // Keep cached snapshot synchronized for accurate undo diffs
+    const cachedPl = this.cachedSnapshot.playlists.find((p) => p.id === playlistId);
+    if (cachedPl) {
+      cachedPl.items = collected;
     }
     return collected;
   }
@@ -487,19 +568,22 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     });
   }
 
-  public async getSavedAlbums(): Promise<Album[]> {
-    const page = await this.request<{ items?: { added_at?: string; album?: Record<string, unknown> }[] }>(
-      '/me/albums?limit=50',
-    );
-    const out: Album[] = (page.items ?? [])
-      .filter((r) => Boolean(r.album))
-      .map((r) => {
-        const a = r.album!;
+  public async getSavedAlbums(onProgress?: (loaded: number) => void): Promise<Album[]> {
+    const out: Album[] = [];
+    let nextPath: string | null = '/me/albums?limit=50';
+    while (nextPath && out.length < MAX_SAVED_ALBUMS) {
+      const page: {
+        items?: { added_at?: string; album?: Record<string, unknown> }[];
+        next?: string | null;
+      } = await this.request(nextPath);
+      for (const r of page.items ?? []) {
+        if (!r.album) continue;
+        const a = r.album;
         const id = String(a.id ?? '');
         const artists = Array.isArray(a.artists) ? (a.artists as Record<string, unknown>[]) : [];
         const artistName = String(artists[0]?.name ?? 'Unknown');
         const images = Array.isArray(a.images) ? (a.images as { url?: string }[]) : [];
-        return {
+        out.push({
           id,
           uri: String(a.uri ?? `spotify:album:${id}`),
           name: String(a.name ?? 'Untitled Album'),
@@ -512,8 +596,11 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
           genres: inferGenresFromMetadata(artistName, String(a.name ?? '')),
           imageUrl: images[0]?.url,
           spotifyUrl: `https://open.spotify.com/album/${id}`,
-        };
-      });
+        });
+      }
+      onProgress?.(out.length);
+      nextPath = page.next ?? null;
+    }
     this.cachedSnapshot.savedAlbums = out;
     return out;
   }
@@ -524,27 +611,19 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     }
   }
 
-  public async getFollowedArtists(): Promise<Artist[]> {
-    const page = await this.request<{ artists?: { items?: Record<string, unknown>[] } }>(
-      '/me/following?type=artist&limit=50',
-    );
-    const out: Artist[] = (page.artists?.items ?? []).map((a) => {
-      const id = String(a.id ?? '');
-      const name = String(a.name ?? 'Unknown Artist');
-      const images = Array.isArray(a.images) ? (a.images as { url?: string }[]) : [];
-      // 2026 compliance: never assume Artist.genres or popularity exist on Personal Tier
-      const rawGenres = Array.isArray(a.genres) ? (a.genres as string[]) : [];
-      return {
-        id,
-        uri: String(a.uri ?? `spotify:artist:${id}`),
-        name,
-        genres: inferGenresFromMetadata(name, '', rawGenres),
-        followed: true,
-        obscurityHint: 52,
-        imageUrl: images[0]?.url,
-        spotifyUrl: `https://open.spotify.com/artist/${id}`,
-      };
-    });
+  public async getFollowedArtists(onProgress?: (loaded: number) => void): Promise<Artist[]> {
+    const out: Artist[] = [];
+    let nextPath: string | null = '/me/following?type=artist&limit=50';
+    while (nextPath && out.length < MAX_FOLLOWED_ARTISTS) {
+      const page: {
+        artists?: { items?: Record<string, unknown>[]; next?: string | null };
+      } = await this.request(nextPath);
+      for (const a of page.artists?.items ?? []) {
+        out.push(this.mapArtist(a, true));
+      }
+      onProgress?.(out.length);
+      nextPath = page.artists?.next ?? null;
+    }
     this.cachedSnapshot.followedArtists = out;
     return out;
   }
@@ -555,15 +634,20 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     }
   }
 
-  public async getFollowedShows(): Promise<Show[]> {
-    const page = await this.request<{ items?: { show?: Record<string, unknown> }[] }>('/me/shows?limit=50');
-    const out: Show[] = (page.items ?? [])
-      .filter((r) => Boolean(r.show))
-      .map((r) => {
-        const s = r.show!;
+  public async getFollowedShows(onProgress?: (loaded: number) => void): Promise<Show[]> {
+    const out: Show[] = [];
+    let nextPath: string | null = '/me/shows?limit=50';
+    while (nextPath && out.length < MAX_FOLLOWED_SHOWS) {
+      const page: {
+        items?: { added_at?: string; show?: Record<string, unknown> }[];
+        next?: string | null;
+      } = await this.request(nextPath);
+      for (const r of page.items ?? []) {
+        if (!r.show) continue;
+        const s = r.show;
         const id = String(s.id ?? '');
         const images = Array.isArray(s.images) ? (s.images as { url?: string }[]) : [];
-        return {
+        out.push({
           id,
           uri: String(s.uri ?? `spotify:show:${id}`),
           name: String(s.name ?? 'Untitled Show'),
@@ -571,13 +655,16 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
           category: 'Podcast',
           description: String(s.description ?? ''),
           totalEpisodes: Number(s.total_episodes ?? 0),
-          lastReleaseDate: new Date().toISOString(),
+          lastReleaseDate: r.added_at ?? new Date().toISOString(),
           followed: true,
           avgEpisodeMin: 40,
           imageUrl: images[0]?.url,
           spotifyUrl: `https://open.spotify.com/show/${id}`,
-        };
-      });
+        });
+      }
+      onProgress?.(out.length);
+      nextPath = page.next ?? null;
+    }
     this.cachedSnapshot.followedShows = out;
     return out;
   }
@@ -588,13 +675,20 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     }
   }
 
-  public async getSavedEpisodes(): Promise<Episode[]> {
-    const page = await this.request<{ items?: { added_at?: string; episode?: Record<string, unknown> }[] }>(
-      '/me/episodes?limit=50',
-    );
-    const out = (page.items ?? [])
-      .filter((r) => Boolean(r.episode))
-      .map((r) => this.mapEpisode(r.episode!, r.added_at));
+  public async getSavedEpisodes(onProgress?: (loaded: number) => void): Promise<Episode[]> {
+    const out: Episode[] = [];
+    let nextPath: string | null = '/me/episodes?limit=50';
+    while (nextPath && out.length < MAX_SAVED_EPISODES) {
+      const page: {
+        items?: { added_at?: string; episode?: Record<string, unknown> }[];
+        next?: string | null;
+      } = await this.request(nextPath);
+      for (const r of page.items ?? []) {
+        if (r.episode) out.push(this.mapEpisode(r.episode, r.added_at));
+      }
+      onProgress?.(out.length);
+      nextPath = page.next ?? null;
+    }
     this.cachedSnapshot.savedEpisodes = out;
     return out;
   }
@@ -609,6 +703,107 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     for (const batch of chunkArray(uris, UNIFIED_LIBRARY_CHUNK)) {
       await this.request(`/me/library?uris=${encodeURIComponent(batch.join(','))}`, { method: 'PUT' });
     }
+  }
+
+  // Live Analytics endpoints (active in December 2026 Spotify Web API)
+  public async getRecentlyPlayed(): Promise<LiveRecentPlay[]> {
+    const page = await this.request<{
+      items?: { played_at?: string; track?: Record<string, unknown> }[];
+    }>('/me/player/recently-played?limit=50');
+    return (page?.items ?? [])
+      .filter((row) => Boolean(row.track))
+      .map((row) => ({
+        playedAt: String(row.played_at ?? new Date().toISOString()),
+        track: this.mapTrack(row.track!),
+      }));
+  }
+
+  public async getTopTracks(timeRange: LiveTopRange): Promise<Track[]> {
+    const page = await this.request<{ items?: Record<string, unknown>[] }>(
+      `/me/top/tracks?time_range=${encodeURIComponent(timeRange)}&limit=50`,
+    );
+    return (page?.items ?? []).map((t) => this.mapTrack(t));
+  }
+
+  public async getTopArtists(timeRange: LiveTopRange): Promise<Artist[]> {
+    const page = await this.request<{ items?: Record<string, unknown>[] }>(
+      `/me/top/artists?time_range=${encodeURIComponent(timeRange)}&limit=50`,
+    );
+    return (page?.items ?? []).map((a) => this.mapArtist(a, false));
+  }
+
+  public async getLiveAnalyticsData(
+    onProgress?: (progress: LiveSyncProgress) => void,
+  ): Promise<LiveAnalyticsData> {
+    const safeFetch = async <T,>(fn: () => Promise<T>, fallback: T): Promise<T> => {
+      try {
+        return await fn();
+      } catch (err) {
+        if (
+          err instanceof SpotifyApiError &&
+          (err.code === 'ALLOWLIST_403' || err.code === 'QUOTA_EXCEEDED' || err.code === 'UNAUTHORIZED')
+        ) {
+          throw err;
+        }
+        return fallback;
+      }
+    };
+
+    onProgress?.({ stage: 'Loading recently played tracks', completedSteps: 0, totalSteps: 3, itemsLoaded: 0 });
+    const recentlyPlayed = await safeFetch(() => this.getRecentlyPlayed(), []);
+
+    onProgress?.({
+      stage: 'Loading top tracks (4 weeks, 6 months, all time)',
+      completedSteps: 1,
+      totalSteps: 3,
+      itemsLoaded: recentlyPlayed.length,
+    });
+    const [shortTracks, medTracks, longTracks] = await Promise.all([
+      safeFetch(() => this.getTopTracks('short_term'), []),
+      safeFetch(() => this.getTopTracks('medium_term'), []),
+      safeFetch(() => this.getTopTracks('long_term'), []),
+    ]);
+
+    onProgress?.({
+      stage: 'Loading top artists (4 weeks, 6 months, all time)',
+      completedSteps: 2,
+      totalSteps: 3,
+      itemsLoaded: recentlyPlayed.length + shortTracks.length + medTracks.length + longTracks.length,
+    });
+    const [shortArtists, medArtists, longArtists] = await Promise.all([
+      safeFetch(() => this.getTopArtists('short_term'), []),
+      safeFetch(() => this.getTopArtists('medium_term'), []),
+      safeFetch(() => this.getTopArtists('long_term'), []),
+    ]);
+
+    onProgress?.({
+      stage: 'Listening stats ready',
+      completedSteps: 3,
+      totalSteps: 3,
+      itemsLoaded:
+        recentlyPlayed.length +
+        shortTracks.length +
+        medTracks.length +
+        longTracks.length +
+        shortArtists.length +
+        medArtists.length +
+        longArtists.length,
+    });
+
+    return {
+      recentlyPlayed,
+      topTracks: {
+        short_term: shortTracks,
+        medium_term: medTracks,
+        long_term: longTracks,
+      },
+      topArtists: {
+        short_term: shortArtists,
+        medium_term: medArtists,
+        long_term: longArtists,
+      },
+      fetchedAt: new Date().toISOString(),
+    };
   }
 
   // 2026 Personal Tier search limit strictly capped at limit=10
@@ -634,12 +829,44 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     const data = await this.request<Record<string, unknown> | null>('/me/player?additional_types=track,episode');
     if (!data) return null;
     const item = data.item as Record<string, unknown> | undefined;
+    if (!item) {
+      return {
+        isPlaying: Boolean(data.is_playing),
+        progressMs: Number(data.progress_ms ?? 0),
+      };
+    }
+
+    const type = String(item.type ?? 'track') === 'episode' ? 'episode' : 'track';
+    const id = String(item.id ?? '');
+    const uri = String(item.uri ?? `spotify:${type}:${id}`);
+    let subtitle = '';
+    let imageUrl: string | undefined;
+
+    if (type === 'episode') {
+      const show = (item.show as Record<string, unknown> | undefined) ?? {};
+      subtitle = String(show.name ?? 'Podcast');
+      const imgs = Array.isArray(item.images) ? (item.images as { url?: string }[]) : [];
+      const showImgs = Array.isArray(show.images) ? (show.images as { url?: string }[]) : [];
+      imageUrl = imgs[0]?.url ?? showImgs[0]?.url;
+    } else {
+      const artists = Array.isArray(item.artists) ? (item.artists as Record<string, unknown>[]) : [];
+      subtitle = artists.map((a) => String(a.name ?? '')).filter(Boolean).join(', ');
+      const album = (item.album as Record<string, unknown> | undefined) ?? {};
+      const imgs = Array.isArray(album.images) ? (album.images as { url?: string }[]) : [];
+      imageUrl = imgs[0]?.url;
+    }
+
     return {
       isPlaying: Boolean(data.is_playing),
-      itemTitle: item ? String(item.name ?? '') : undefined,
-      itemSubtitle: undefined,
+      itemId: id,
+      itemUri: uri,
+      itemType: type,
+      itemTitle: String(item.name ?? ''),
+      itemSubtitle: subtitle,
+      imageUrl,
+      spotifyUrl: `https://open.spotify.com/${type}/${id}`,
       progressMs: Number(data.progress_ms ?? 0),
-      durationMs: item ? Number(item.duration_ms ?? 0) : undefined,
+      durationMs: Number(item.duration_ms ?? 0),
     };
   }
 
@@ -647,15 +874,73 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     return JSON.parse(JSON.stringify(this.cachedSnapshot)) as LibrarySnapshot;
   }
 
+  private async saveUnifiedLibraryUris(uris: string[]): Promise<void> {
+    const valid = uris.filter((u) => !u.startsWith('spotify:local:'));
+    for (const batch of chunkArray(valid, UNIFIED_LIBRARY_CHUNK)) {
+      await this.request(`/me/library?uris=${encodeURIComponent(batch.join(','))}`, { method: 'PUT' });
+    }
+  }
+
   public async restoreSnapshot(snapshot: LibrarySnapshot): Promise<void> {
-    // Re-save removed tracks/episodes via unified library
+    // 1. Restore Liked Tracks (re-save removed, remove newly added)
+    const beforeTrackUris = new Set(snapshot.likedTracks.map((t) => t.uri));
     const currentTrackUris = new Set(this.cachedSnapshot.likedTracks.map((t) => t.uri));
     const missingTracks = snapshot.likedTracks.filter((t) => !currentTrackUris.has(t.uri)).map((t) => t.uri);
+    const extraTracks = this.cachedSnapshot.likedTracks.filter((t) => !beforeTrackUris.has(t.uri)).map((t) => t.uri);
     if (missingTracks.length > 0) await this.saveTracks(missingTracks);
+    if (extraTracks.length > 0) await this.removeTracks(extraTracks);
 
+    // 2. Restore Saved Episodes (re-save removed, remove newly added)
+    const beforeEpUris = new Set(snapshot.savedEpisodes.map((e) => e.uri));
     const currentEpUris = new Set(this.cachedSnapshot.savedEpisodes.map((e) => e.uri));
     const missingEps = snapshot.savedEpisodes.filter((e) => !currentEpUris.has(e.uri)).map((e) => e.uri);
+    const extraEps = this.cachedSnapshot.savedEpisodes.filter((e) => !beforeEpUris.has(e.uri)).map((e) => e.uri);
     if (missingEps.length > 0) await this.saveEpisodes(missingEps);
+    if (extraEps.length > 0) await this.removeSavedEpisodes(extraEps);
+
+    // 3. Restore unfollowed Shows, unfollowed Artists, and removed Saved Albums via Unified Library
+    const currentShowUris = new Set(this.cachedSnapshot.followedShows.map((s) => s.uri));
+    const missingShows = snapshot.followedShows.filter((s) => !currentShowUris.has(s.uri)).map((s) => s.uri);
+    if (missingShows.length > 0) await this.saveUnifiedLibraryUris(missingShows);
+
+    const currentArtistUris = new Set(this.cachedSnapshot.followedArtists.map((a) => a.uri));
+    const missingArtists = snapshot.followedArtists.filter((a) => !currentArtistUris.has(a.uri)).map((a) => a.uri);
+    if (missingArtists.length > 0) await this.saveUnifiedLibraryUris(missingArtists);
+
+    const currentAlbumUris = new Set(this.cachedSnapshot.savedAlbums.map((a) => a.uri));
+    const missingAlbums = snapshot.savedAlbums.filter((a) => !currentAlbumUris.has(a.uri)).map((a) => a.uri);
+    if (missingAlbums.length > 0) await this.saveUnifiedLibraryUris(missingAlbums);
+
+    // 4. Restore Playlists (re-follow deleted, unfollow newly created, restore modified editable playlists)
+    const currentPlById = new Map(this.cachedSnapshot.playlists.map((p) => [p.id, p]));
+    const beforePlById = new Map(snapshot.playlists.map((p) => [p.id, p]));
+
+    const deletedPlUris = snapshot.playlists
+      .filter((p) => !currentPlById.has(p.id))
+      .map((p) => p.uri || `spotify:playlist:${p.id}`);
+    if (deletedPlUris.length > 0) {
+      await this.saveUnifiedLibraryUris(deletedPlUris);
+    }
+
+    for (const currentPl of this.cachedSnapshot.playlists) {
+      if (!beforePlById.has(currentPl.id)) {
+        await this.deletePlaylist(currentPl.id);
+      }
+    }
+
+    for (const beforePl of snapshot.playlists) {
+      if (beforePl.readOnly) continue;
+      const currentPl = currentPlById.get(beforePl.id);
+      if (!currentPl) continue;
+      const beforeUris = beforePl.items.filter((i) => !i.isLocal).map((i) => i.uri);
+      const currentUris = currentPl.items.filter((i) => !i.isLocal).map((i) => i.uri);
+      const changed =
+        beforeUris.length !== currentUris.length ||
+        beforeUris.some((u, idx) => u !== currentUris[idx]);
+      if (changed) {
+        await this.replacePlaylistItems(beforePl.id, beforeUris);
+      }
+    }
 
     this.cachedSnapshot = JSON.parse(JSON.stringify(snapshot)) as LibrarySnapshot;
   }
