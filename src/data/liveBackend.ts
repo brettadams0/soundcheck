@@ -99,13 +99,14 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
 
   constructor(
     accessToken: string,
-    fetchOrOptions: typeof fetch | LiveBackendOptions = fetch,
+    fetchOrOptions: typeof fetch | LiveBackendOptions = {},
   ) {
     this.accessToken = accessToken;
-    if (typeof fetchOrOptions === 'function') {
-      this.fetchImpl = fetchOrOptions;
-    } else {
-      this.fetchImpl = fetchOrOptions.fetchImpl ?? fetch;
+    const rawFetch = typeof fetchOrOptions === 'function' ? fetchOrOptions : fetchOrOptions.fetchImpl;
+    this.fetchImpl = rawFetch
+      ? (input, init) => rawFetch(input, init)
+      : (input, init) => globalThis.fetch(input, init);
+    if (typeof fetchOrOptions !== 'function') {
       this.getAccessTokenHook = fetchOrOptions.getAccessToken;
       this.onUnauthorizedHook = fetchOrOptions.onUnauthorized;
     }

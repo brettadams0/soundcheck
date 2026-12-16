@@ -196,7 +196,7 @@ export function clearStoredAuth(): void {
 export async function refreshAccessToken(
   refreshToken: string,
   clientId: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<StoredTokenBundle> {
   const cleanRefresh = refreshToken.trim();
   const cleanClient = clientId.trim();
@@ -210,7 +210,8 @@ export async function refreshAccessToken(
     refresh_token: cleanRefresh,
   });
 
-  const resp = await fetchImpl(SPOTIFY_TOKEN_URL, {
+  const doFetch = fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
+  const resp = await doFetch(SPOTIFY_TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: body.toString(),
@@ -242,7 +243,7 @@ export async function refreshAccessToken(
  * Exchanges the authorization code via PKCE and cleans the URL without reloading.
  */
 export async function handleOAuthCallbackIfPresent(
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<AuthState | null> {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
@@ -298,7 +299,8 @@ export async function handleOAuthCallbackIfPresent(
       code_verifier: verifier,
     });
 
-    const resp = await fetchImpl(SPOTIFY_TOKEN_URL, {
+    const doFetch = fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
+    const resp = await doFetch(SPOTIFY_TOKEN_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),

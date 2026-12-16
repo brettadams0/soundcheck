@@ -330,4 +330,111 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
       expect(brokenImgs, `Broken images on ${hash}`).toBe(0);
     }
   });
+
+  test('completes full PKCE OAuth callback and hydrates live Spotify account using real browser window.fetch', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.addInitScript(() => {
+      localStorage.setItem('soundcheck_byo_client_id', 'test_live_client_id');
+      sessionStorage.setItem('soundcheck_pkce_state', 'pkce_state_ok');
+      sessionStorage.setItem('soundcheck_pkce_verifier', 'pkce_verifier_ok');
+    });
+
+    await page.route('https://accounts.spotify.com/api/token', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          access_token: 'live_access_tok',
+          refresh_token: 'live_refresh_tok',
+          expires_in: 3600,
+        }),
+      });
+    });
+
+    await page.route('https://api.spotify.com/v1/**', async (route) => {
+      const url = route.request().url();
+      if (url.endsWith('/v1/me')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ account_id: 'brett_live_id', display_name: 'Brett Live' }),
+        });
+      }
+      if (url.includes('/v1/me/player?')) {
+        return route.fulfill({ status: 204 });
+      }
+      if (url.includes('/v1/me/player/recently-played')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [
+              {
+                played_at: '2026-12-16T18:00:00Z',
+                track: {
+                  id: 'live_trk_1',
+                  uri: 'spotify:track:live_trk_1',
+                  name: 'Live OAuth Track',
+                  artists: [{ id: 'live_art_1', name: 'Live Artist' }],
+                  album: { id: 'live_alb_1', name: 'Live Album', release_date: '2025-05-01', images: [] },
+                  duration_ms: 215000,
+                },
+              },
+            ],
+          }),
+        });
+      }
+      if (url.includes('/v1/me/top/tracks')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [
+              {
+                id: 'live_trk_1',
+                uri: 'spotify:track:live_trk_1',
+                name: 'Live OAuth Track',
+                artists: [{ id: 'live_art_1', name: 'Live Artist' }],
+                album: { id: 'live_alb_1', name: 'Live Album', release_date: '2025-05-01', images: [] },
+                duration_ms: 215000,
+              },
+            ],
+          }),
+        });
+      }
+      if (url.includes('/v1/me/top/artists')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [{ id: 'live_art_1', uri: 'spotify:artist:live_art_1', name: 'Live Artist', images: [] }],
+          }),
+        });
+      }
+      if (url.includes('/v1/me/following')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ artists: { items: [], next: null } }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ items: [], next: null }),
+      });
+    });
+
+    await page.goto('?code=oauth_code_123&state=pkce_state_ok#/');
+
+    await expect(page.getByTestId('data-mode-pill')).toContainText('Brett Live', { timeout: 10_000 });
+    await expect(page.getByText('Live OAuth Track').first()).toBeVisible();
+    expect(errors).toEqual([]);
+
+    // Sign out cleanly
+    await page.getByTestId('header-signout-btn').click();
+    await expect(page.getByTestId('data-mode-pill')).toContainText(/Sample data/i);
+  });
 });

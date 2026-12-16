@@ -30,7 +30,7 @@ function saveCache(cache: Record<string, MusicBrainzEnrichment>): void {
 
 export async function lookupMusicBrainzByIsrc(
   isrc: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<MusicBrainzEnrichment | null> {
   const clean = isrc.trim().toUpperCase();
   if (!clean) return null;
@@ -38,7 +38,8 @@ export async function lookupMusicBrainzByIsrc(
   if (cache[clean]) return cache[clean]!;
 
   try {
-    const resp = await fetchImpl(
+    const doFetch = fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
+    const resp = await doFetch(
       `https://musicbrainz.org/ws/2/isrc/${encodeURIComponent(clean)}?inc=tags+releases&fmt=json`,
       {
         headers: {
