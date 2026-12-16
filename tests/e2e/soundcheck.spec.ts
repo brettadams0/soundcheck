@@ -151,7 +151,7 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     // Cycle all 5 templates and verify live SVG updates
     for (const tpl of ['receipt', 'iceberg', 'vinyl', 'grid', 'festival']) {
       await page.getByTestId(`share-tpl-${tpl}`).click();
-      await expect(page.getByTestId('share-preview-svg').locator('svg')).toBeVisible();
+      await expect(page.getByTestId('share-preview-svg').locator('svg').first()).toBeVisible();
     }
 
     // Advance 6-slide Mini-Wrapped Story Deck
@@ -218,5 +218,112 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     // Purge IndexedDB vault and confirm clean reset back to Demo
     await page.getByTestId('purge-vault-btn').click();
     await expect(page.getByTestId('data-mode-pill')).toContainText(/Demo Tape/i);
+  });
+
+  test('verifies keyboard navigation (Escape closing modals/drawers), aria-live toasts, and Guided vs Power disclosure', async ({ page }) => {
+    await page.goto('#/');
+
+    // Open ActionHistoryDrawer and dismiss with Escape
+    await page.getByTestId('history-btn').click();
+    await expect(page.getByTestId('action-history-drawer')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('action-history-drawer')).toBeHidden();
+
+    // Open GuidedWizardModal and dismiss with Escape
+    await page.getByTestId('wizard-launch-clean-stale').click();
+    await expect(page.getByTestId('guided-wizard-modal')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('guided-wizard-modal')).toBeHidden();
+
+    // Open EntityDetailDrawer and dismiss with Escape
+    await page.locator('.data-row.interactive').first().click();
+    await expect(page.getByTestId('entity-detail-drawer')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('entity-detail-drawer')).toBeHidden();
+
+    // Verify Guided Mode hides raw URI re-import & set-math diff behind Power Mode prompts
+    await page.goto('#/workbench');
+    await expect(page.getByTestId('guided-reimport-prompt')).toBeVisible();
+    await page.getByTestId('wb-tab-ops').click();
+    await expect(page.getByTestId('guided-ops-prompt')).toBeVisible();
+
+    // Switching to Power Mode reveals full set-math diff + raw URI re-import
+    await page.getByTestId('ux-power-btn').click();
+    await expect(page.getByText('Compare & Merge Playlists')).toBeVisible();
+
+    // Open Dry-Run modal and cancel via Escape
+    await page.getByTestId('wb-tab-curator').click();
+    await expect(page.getByTestId('reimport-panel')).toBeVisible();
+    await page.getByTestId('clone-playlist-btn').click();
+    await expect(page.getByTestId('dry-run-modal')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('dry-run-modal')).toBeHidden();
+
+    // Confirm a mutation triggers aria-live toast announcement
+    await page.getByTestId('clone-playlist-btn').click();
+    await page.getByTestId('dry-run-confirm').click();
+    const toastRegion = page.locator('[role="status"][aria-live="polite"]');
+    await expect(toastRegion).toBeVisible();
+    await expect(toastRegion).toContainText(/applied/i);
+  });
+
+  test('verifies Share Studio PNG & SVG downloads, Cover Grid custom SVG sleeves, Story Deck arrow keys, and Analytics Era Compare', async ({ page }) => {
+    await page.goto('#/share');
+
+    // Switch to Cover Grid and verify embedded mid-century SVG sleeves
+    await page.getByTestId('share-tpl-grid').click();
+    const sleeveTiles = page.getByTestId('share-preview-svg').locator('[data-sleeve-tile]');
+    await expect(sleeveTiles).toHaveCount(9);
+
+    // Trigger real SVG download
+    const svgDownloadPromise = page.waitForEvent('download');
+    await page.getByTestId('export-svg-btn').click();
+    const svgDownload = await svgDownloadPromise;
+    expect(svgDownload.suggestedFilename()).toMatch(/soundcheck-grid-paper\.svg$/);
+
+    // Trigger real 2x PNG download
+    const pngDownloadPromise = page.waitForEvent('download');
+    await page.getByTestId('export-png-btn').click();
+    const pngDownload = await pngDownloadPromise;
+    expect(pngDownload.suggestedFilename()).toMatch(/soundcheck-grid-paper-2x\.png$/);
+
+    // Keyboard ArrowRight / ArrowLeft on Story Deck
+    const deck = page.getByTestId('story-deck-card');
+    await deck.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(deck).toContainText('Slide 02 / 06');
+    await page.keyboard.press('ArrowLeft');
+    await expect(deck).toContainText('Slide 01 / 06');
+
+    // Analytics Compare Two Years & On This Day Time Capsule + Audition Embed popover
+    await page.goto('#/analytics');
+    await expect(page.getByTestId('era-compare-card')).toBeVisible();
+    await expect(page.getByTestId('time-capsule-card')).toBeVisible();
+    await page.getByTestId('compare-year-a').selectOption('2022');
+    await expect(page.getByTestId('era-compare-card')).toContainText('2022');
+
+    // Open Audition Bar and toggle Embed panel
+    await page.getByRole('button', { name: /Audition/i }).first().click();
+    await expect(page.getByTestId('audition-bar')).toBeVisible();
+    await page.getByTestId('audition-embed-toggle').click();
+    await expect(page.getByTestId('audition-embed-panel')).toBeVisible();
+  });
+
+  test('verifies all 6 routes have zero horizontal overflow and zero broken images', async ({ page }) => {
+    const routes = ['#/', '#/analytics', '#/workbench', '#/podcasts', '#/share', '#/data'];
+    for (const hash of routes) {
+      await page.goto(hash);
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+
+      const overflowPx = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflowPx, `Horizontal overflow on ${hash}`).toBeLessThanOrEqual(2);
+
+      const brokenImgs = await page.evaluate(() =>
+        Array.from(document.querySelectorAll('img')).filter((img) => !img.complete || img.naturalWidth === 0).length,
+      );
+      expect(brokenImgs, `Broken images on ${hash}`).toBe(0);
+    }
   });
 });

@@ -69,6 +69,11 @@ export function buildAudioPersona(
       value: topGenre,
       note: `Warmth ${analytics.sonicRadar.warmth}/100 · Depth ${analytics.sonicRadar.depth}/100 · Eclecticism ${analytics.sonicRadar.eclecticism}/100.`,
     },
+    {
+      label: 'Crate Depth & Era',
+      value: `Age ${analytics.listeningAge} · ${analytics.obscurityIndex}/100`,
+      note: `${analytics.uniqueArtists} artists & ${analytics.uniqueShows} shows logged (${analytics.discovery.discoveryRatePct}% discovery rate).`,
+    },
   ];
 
   const skippedCount = analytics.mostSkippedYetLiked.length;

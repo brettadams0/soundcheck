@@ -1,4 +1,4 @@
-/* Visualization & Share Artifact Styles */
+/* Visualization, Animation & Share Artifact Styles */
 
 .chart-box {
   position: relative;
@@ -12,6 +12,12 @@
   overflow: visible;
 }
 
+.chart-interactive-wedge path,
+.chart-interactive-band,
+.radar-polygon {
+  transition: opacity var(--dur-fast) var(--ease-out), stroke var(--dur-fast) var(--ease-out);
+}
+
 .chart-legend {
   display: flex;
   flex-wrap: wrap;
@@ -21,6 +27,26 @@
   color: var(--ink-muted);
 }
 
+.legend-pill {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.legend-pill:hover,
+.legend-pill.active {
+  background: var(--bg-surface-sunk);
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
 .legend-swatch {
   display: inline-block;
   width: 10px;
@@ -28,6 +54,7 @@
   border-radius: 2px;
   margin-right: 6px;
   vertical-align: -1px;
+  flex-shrink: 0;
 }
 
 .chart-tooltip {
@@ -44,6 +71,21 @@
   box-shadow: var(--shadow-elevated);
 }
 
+/* Plain-English Editorial Caption ("What this means for you") */
+.editorial-caption {
+  padding: 10px 13px;
+  border-left: 3px solid var(--accent-brass);
+  background: var(--bg-canvas);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.editorial-caption strong {
+  color: var(--ink-primary);
+}
+
 /* Split Bar (Music vs Podcast) */
 .split-bar {
   display: flex;
@@ -56,10 +98,27 @@
 
 .split-bar-music {
   background: var(--accent-music);
+  transition: width 520ms var(--ease-out);
+  transform-origin: left center;
+  animation: barGrowX 520ms var(--ease-out);
 }
 
 .split-bar-podcast {
   background: var(--accent-podcast);
+  transition: width 520ms var(--ease-out);
+  transform-origin: right center;
+  animation: barGrowX 520ms var(--ease-out);
+}
+
+@keyframes barGrowX {
+  from {
+    transform: scaleX(0.15);
+    opacity: 0.6;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
 }
 
 /* Iceberg Tiers */
@@ -82,6 +141,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   font-family: var(--font-mono);
   font-size: 0.72rem;
   text-transform: uppercase;
@@ -103,11 +163,13 @@
   font-size: 0.8rem;
   font-weight: 500;
   cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 
 .iceberg-artist-btn:hover {
   border-color: var(--accent-music);
   color: var(--accent-music);
+  transform: translateY(-1px);
 }
 
 /* Share Studio Preview Stage */
@@ -128,6 +190,20 @@
   box-shadow: var(--shadow-elevated);
   border-radius: var(--radius-sm);
   overflow: hidden;
+  background: var(--bg-surface);
+}
+
+.share-svg-wrap > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+@media (max-width: 600px) {
+  .share-stage {
+    padding: var(--space-3);
+    min-height: 320px;
+  }
 }
 
 /* Mini-Wrapped Story Deck */
@@ -141,6 +217,37 @@
   flex-direction: column;
   justify-content: space-between;
   gap: var(--space-5);
+  overflow: hidden;
+}
+
+.story-slide-body.dir-next {
+  animation: storySlideNext 260ms var(--ease-out);
+}
+
+.story-slide-body.dir-prev {
+  animation: storySlidePrev 260ms var(--ease-out);
+}
+
+@keyframes storySlideNext {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes storySlidePrev {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .story-dots {
@@ -156,13 +263,47 @@
   cursor: pointer;
   border: 0;
   padding: 0;
+  transition: background var(--dur-fast) var(--ease-out);
 }
 
 .story-dot.active {
   background: var(--accent-music);
 }
 
-/* Health Ring */
+/* Animated SVG Health Ring */
+.health-ring {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.health-ring-progress {
+  transition: stroke-dashoffset 680ms var(--ease-out);
+}
+
+.health-ring-value {
+  position: absolute;
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.health-ring.good .health-ring-value {
+  color: var(--status-ok);
+}
+
+.health-ring.mid .health-ring-value {
+  color: var(--accent-brass);
+}
+
+.health-ring.low .health-ring-value {
+  color: var(--status-danger);
+}
+
+/* Legacy fallback class kept for compatibility */
 .health-score {
   display: inline-flex;
   align-items: center;

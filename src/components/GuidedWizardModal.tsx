@@ -11,6 +11,7 @@ import {
 } from '../engines/managementEngine';
 import type { SmartRuleSet } from '../types/domain';
 import { formatDurationMs, formatRelativeDays } from '../utils/format';
+import { useEscapeKey } from '../utils/useEscapeKey';
 
 const SMART_TEMPLATES: { id: string; label: string; desc: string; rules: SmartRuleSet }[] = [
   {
@@ -58,6 +59,7 @@ const SMART_TEMPLATES: { id: string; label: string; desc: string; rules: SmartRu
 export const GuidedWizardModal: React.FC = () => {
   const { activeWizardId, closeWizard, library, streams, requestMutation, navigate } = useSoundcheck();
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  useEscapeKey(Boolean(activeWizardId), closeWizard);
 
   // Wizard-specific parameters
   const [staleMonths, setStaleMonths] = useState(12);

@@ -16,6 +16,9 @@ concurrency:
 
 jobs:
   build:
+    # Keep pushes green while repository stays private; enable live deploys via
+    # manual workflow_dispatch or by setting repo variable ENABLE_PAGES=true.
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_PAGES == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +40,7 @@ jobs:
 
   deploy:
     needs: build
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_PAGES == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

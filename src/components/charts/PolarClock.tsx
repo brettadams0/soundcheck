@@ -18,7 +18,13 @@ export const PolarClock: React.FC<PolarClockProps> = ({ data, peakHour, label })
 
   return (
     <div className="chart-box">
-      <svg viewBox="0 0 300 300" className="chart-svg" style={{ maxWidth: 300, margin: '0 auto' }} role="img" aria-label={`24-hour polar listening clock, peak at ${peakHour}:00`}>
+      <svg
+        viewBox="0 0 300 300"
+        className="chart-svg"
+        style={{ maxWidth: 300, margin: '0 auto' }}
+        role="img"
+        aria-label={`24-hour polar listening clock, peak at ${peakHour}:00`}
+      >
         {[0.33, 0.66, 1].map((ring) => (
           <circle
             key={ring}
@@ -51,26 +57,37 @@ export const PolarClock: React.FC<PolarClockProps> = ({ data, peakHour, label })
           };
 
           const isHighlighted = hoverHour === slot.hour || (hoverHour === null && slot.hour === peakHour);
+          const dimmed = hoverHour !== null && hoverHour !== slot.hour;
 
           return (
             <g
               key={slot.hour}
+              tabIndex={0}
+              role="button"
+              aria-label={`${String(slot.hour).padStart(2, '0')}:00 — ${slot.musicMin}m music, ${slot.podcastMin}m podcasts`}
+              className="chart-interactive-wedge"
               onMouseEnter={() => setHoverHour(slot.hour)}
               onMouseLeave={() => setHoverHour(null)}
-              style={{ cursor: 'pointer' }}
+              onFocus={() => setHoverHour(slot.hour)}
+              onBlur={() => setHoverHour(null)}
+              style={{ cursor: 'pointer', outline: 'none' }}
             >
               {slot.musicMin > 0 && (
                 <path
                   d={arc(innerR, rMusic)}
                   fill="var(--accent-music)"
-                  opacity={isHighlighted ? 1 : 0.78}
+                  opacity={isHighlighted ? 1 : dimmed ? 0.35 : 0.78}
+                  stroke={isHighlighted ? 'var(--ink-primary)' : 'none'}
+                  strokeWidth={isHighlighted ? 1.1 : 0}
                 />
               )}
               {slot.podcastMin > 0 && (
                 <path
                   d={arc(rMusic, rTotal)}
                   fill="var(--accent-podcast)"
-                  opacity={isHighlighted ? 1 : 0.82}
+                  opacity={isHighlighted ? 1 : dimmed ? 0.35 : 0.82}
+                  stroke={isHighlighted ? 'var(--ink-primary)' : 'none'}
+                  strokeWidth={isHighlighted ? 1.1 : 0}
                 />
               )}
               <title>{`${String(slot.hour).padStart(2, '0')}:00 — Music ${slot.musicMin}m, Podcasts ${slot.podcastMin}m`}</title>
@@ -106,7 +123,7 @@ export const PolarClock: React.FC<PolarClockProps> = ({ data, peakHour, label })
         </text>
       </svg>
 
-      <div className="row-between" style={{ marginTop: 10 }}>
+      <div className="row-between row-wrap" style={{ marginTop: 10 }}>
         <div className="chart-legend" style={{ marginTop: 0 }}>
           <span><span className="legend-swatch" style={{ background: 'var(--accent-music)' }} />Music ({active.musicMin}m)</span>
           <span><span className="legend-swatch" style={{ background: 'var(--accent-podcast)' }} />Podcasts ({active.podcastMin}m)</span>

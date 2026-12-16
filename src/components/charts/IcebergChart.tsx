@@ -17,11 +17,20 @@ const TIER_BG = [
 ];
 
 export const IcebergChart: React.FC<IcebergChartProps> = ({ tiers, obscurityIndex, onSelectArtist }) => {
+  const obscurityCaption =
+    obscurityIndex >= 65
+      ? `At ${obscurityIndex}/100, you spend most of your tape below the surface — finding cult and crate-digger cuts far from Top 40.`
+      : obscurityIndex >= 42
+        ? `At ${obscurityIndex}/100, you balance recognizable festival headliners with rewarding deep-shelf discoveries.`
+        : `At ${obscurityIndex}/100, you gravitate toward iconic, high-energy staples that everyone at the dinner table knows.`;
+
   return (
     <div className="stack-sm">
-      <div className="row-between">
+      <div className="row-between row-wrap">
         <span className="text-sm muted">Click any artist to open personal listening stats</span>
-        <span className="badge badge-podcast">Obscurity Index {obscurityIndex}/100</span>
+        <span className="badge badge-podcast" style={{ flexShrink: 0 }}>
+          Obscurity Index {obscurityIndex}/100
+        </span>
       </div>
       <div className="iceberg-stack">
         {tiers.map((tier, idx) => (
@@ -52,6 +61,9 @@ export const IcebergChart: React.FC<IcebergChartProps> = ({ tiers, obscurityInde
             </div>
           </div>
         ))}
+      </div>
+      <div className="editorial-caption">
+        <strong>What this means for you:</strong> {obscurityCaption}
       </div>
     </div>
   );

@@ -296,7 +296,6 @@
 .data-list {
   display: flex;
   flex-direction: column;
-  divide-y: 1px solid var(--border-subtle);
 }
 
 .data-row {
@@ -513,6 +512,65 @@
   gap: var(--space-4);
 }
 
+.audition-reel-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.audition-reel-badge {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--ink-primary);
+  color: var(--accent-music);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+.audition-reel-wrap.is-spinning .audition-reel-badge svg {
+  animation: spinVinyl 2.8s linear infinite;
+}
+
+@keyframes spinVinyl {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.audition-embed-popover {
+  position: fixed;
+  right: var(--space-5);
+  bottom: calc(var(--audition-h) + 12px);
+  width: min(380px, calc(100vw - 24px));
+  z-index: 68;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-elevated);
+  padding: var(--space-4);
+  animation: slideUp var(--dur-base) var(--ease-out);
+}
+
+/* Responsive Top Charts & Workbench Item Rows */
+.rank-delta-col {
+  width: 34px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.rank-stat-col {
+  text-align: right;
+  min-width: 84px;
+  flex-shrink: 0;
+}
+
 @media (max-width: 860px) {
   .audition-bar {
     bottom: 58px;
@@ -521,6 +579,72 @@
     padding: 0 var(--space-3);
     gap: var(--space-2);
   }
+  .audition-embed-popover {
+    right: var(--space-3);
+    bottom: calc(58px + var(--audition-h) + 10px);
+  }
+  .audition-btn-label {
+    display: none;
+  }
+  .audition-spotify-link {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .audition-transport .font-mono {
+    display: none;
+  }
+  .rank-row {
+    gap: var(--space-2);
+    padding: 10px 6px;
+  }
+  .rank-row-main {
+    gap: var(--space-2);
+  }
+  .rank-delta-col {
+    display: none;
+  }
+  .rank-stat-col {
+    min-width: 58px;
+  }
+  .rank-row-meta {
+    gap: 4px;
+  }
+  .curator-item-row {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 6px;
+  }
+  .curator-item-main {
+    flex: 1 1 100%;
+    min-width: 0;
+    gap: var(--space-2);
+  }
+  .curator-item-actions {
+    width: 100%;
+    justify-content: flex-end;
+    gap: 4px;
+    padding-left: 34px;
+  }
+}
+
+/* Route Suspense Fallback */
+.route-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  min-height: 300px;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+}
+
+.route-loading-disc {
+  animation: spinVinyl 2.4s linear infinite;
+  color: var(--accent-music);
 }
 
 /* Dropzone */

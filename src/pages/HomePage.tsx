@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import { SleeveArt } from '../components/SleeveArt';
+import { AnimatedNumber } from '../components/AnimatedNumber';
 import { formatMinutesHuman, formatNumber } from '../utils/format';
 
 const WIZARDS = [
@@ -112,13 +113,16 @@ export const HomePage: React.FC = () => {
       <section className="grid-4" aria-label="Listening overview metrics">
         <div className="kpi-tile">
           <span className="section-label">Total Tape Logged</span>
-          <span className="kpi-value">{formatMinutesHuman(analytics.totalMinutes)}</span>
+          <span className="kpi-value">
+            <AnimatedNumber value={analytics.totalMinutes} format={(n) => formatMinutesHuman(Math.round(n))} />
+          </span>
           <span className="kpi-meta">{formatNumber(analytics.totalStreams)} streams · {analytics.streaks.currentDays}d streak</span>
         </div>
         <div className="kpi-tile">
           <span className="section-label">Music / Podcast Split</span>
           <span className="kpi-value">
-            {analytics.musicSharePct}% / {analytics.podcastSharePct}%
+            <AnimatedNumber value={analytics.musicSharePct} format={(n) => `${Math.round(n)}%`} /> /{' '}
+            <AnimatedNumber value={analytics.podcastSharePct} format={(n) => `${Math.round(n)}%`} />
           </span>
           <div className="split-bar" aria-label={`Music ${analytics.musicSharePct} percent, Podcasts ${analytics.podcastSharePct} percent`}>
             <div className="split-bar-music" style={{ width: `${analytics.musicSharePct}%` }} />
@@ -127,7 +131,9 @@ export const HomePage: React.FC = () => {
         </div>
         <div className="kpi-tile">
           <span className="section-label">Library Health Score</span>
-          <span className="kpi-value">{avgHealth}/100</span>
+          <span className="kpi-value">
+            <AnimatedNumber value={avgHealth} format={(n) => `${Math.round(n)}/100`} />
+          </span>
           <span className="kpi-meta">
             {library.likedTracks.length} likes · {library.playlists.length} playlists · {library.savedEpisodes.length} saved episodes
           </span>
@@ -143,7 +149,7 @@ export const HomePage: React.FC = () => {
 
       {/* Guided Mode 6 Quick Action Wizards */}
       <section className="stack-md" aria-labelledby="wizards-heading">
-        <div className="row-between">
+        <div className="row-between row-wrap">
           <div>
             <div className="section-label">
               {uxMode === 'guided' ? 'Guided Mode · Plain-English 3-Step Actions' : 'Quick Launch Wizards · Power Mode Active'}
@@ -152,7 +158,7 @@ export const HomePage: React.FC = () => {
               Six Quick Actions to Tidy &amp; Curate
             </h2>
           </div>
-          <span className="badge">Dry-Run Diff + Instant Undo</span>
+          <span className="badge" style={{ flexShrink: 0 }}>Dry-Run Diff + Instant Undo</span>
         </div>
 
         <div className="grid-3">
@@ -216,7 +222,9 @@ export const HomePage: React.FC = () => {
                     <div className="truncate text-xs muted">{item.subtitle}</div>
                   </div>
                 </div>
-                <span className="font-mono text-xs muted">{Math.round(item.minutes)}m</span>
+                <span className="font-mono text-xs muted" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+                  {Math.round(item.minutes)}m
+                </span>
               </div>
             ))}
           </div>
@@ -243,7 +251,7 @@ export const HomePage: React.FC = () => {
                     <div className="truncate text-xs muted">{show.streams} episodes logged</div>
                   </div>
                 </div>
-                <span className="font-mono text-xs" style={{ color: 'var(--accent-podcast)' }}>
+                <span className="font-mono text-xs" style={{ color: 'var(--accent-podcast)', whiteSpace: 'nowrap', flexShrink: 0 }}>
                   {Math.round(show.minutes)}m
                 </span>
               </div>
@@ -255,7 +263,7 @@ export const HomePage: React.FC = () => {
       {/* Pinned Playlists & Listening DNA Teaser */}
       <section className="grid-2">
         <div className="card stack-md">
-          <div className="row-between">
+          <div className="row-between row-wrap">
             <div>
               <div className="section-label">Pinned Shelf</div>
               <h2 className="card-title">Pinned Playlists</h2>
@@ -269,14 +277,17 @@ export const HomePage: React.FC = () => {
               const health = analytics.playlistHealth.find((h) => h.playlistId === pl.id);
               return (
                 <div key={pl.id} className="data-row interactive" onClick={() => openEntity({ type: 'playlist', id: pl.id })}>
-                  <div className="row min-w-0">
+                  <div className="row min-w-0 flex-1">
                     <Pin size={14} style={{ color: 'var(--accent-brass)', flexShrink: 0 }} />
                     <div className="min-w-0">
                       <div className="truncate" style={{ fontWeight: 600 }}>{pl.name}</div>
                       <div className="text-xs muted">{pl.items.length} items · {health?.durationMin ?? 0} min</div>
                     </div>
                   </div>
-                  <span className={`badge ${(health?.score ?? 80) >= 80 ? 'badge-ok' : 'badge-warn'}`}>
+                  <span
+                    className={`badge ${(health?.score ?? 80) >= 80 ? 'badge-ok' : 'badge-warn'}`}
+                    style={{ flexShrink: 0 }}
+                  >
                     Health {health?.score ?? 100}
                   </span>
                 </div>

@@ -4,9 +4,11 @@ import { useSoundcheck } from '../store/SoundcheckContext';
 import { computeEntityStats } from '../engines/analyticsEngine';
 import { SleeveArt } from './SleeveArt';
 import { formatMinutesHuman, formatShortDate } from '../utils/format';
+import { useEscapeKey } from '../utils/useEscapeKey';
 
 export const EntityDetailDrawer: React.FC = () => {
   const { activeEntity, closeEntity, streams, library, startAudition, openEntity } = useSoundcheck();
+  useEscapeKey(Boolean(activeEntity), closeEntity);
 
   const stats = useMemo(() => {
     if (!activeEntity) return null;

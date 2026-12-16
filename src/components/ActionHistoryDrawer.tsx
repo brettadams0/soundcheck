@@ -2,9 +2,11 @@ import React from 'react';
 import { History, RotateCcw, X } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import { formatShortDate } from '../utils/format';
+import { useEscapeKey } from '../utils/useEscapeKey';
 
 export const ActionHistoryDrawer: React.FC = () => {
   const { historyOpen, setHistoryOpen, actionHistory, undoAction } = useSoundcheck();
+  useEscapeKey(historyOpen, () => setHistoryOpen(false));
   if (!historyOpen) return null;
 
   return (

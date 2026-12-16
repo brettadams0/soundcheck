@@ -1,9 +1,11 @@
 import React from 'react';
 import { AlertTriangle, CheckCircle2, ShieldCheck, X } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
+import { useEscapeKey } from '../utils/useEscapeKey';
 
 export const DryRunModal: React.FC = () => {
   const { pendingMutation, isMutating, confirmMutation, cancelMutation } = useSoundcheck();
+  useEscapeKey(Boolean(pendingMutation) && !isMutating, cancelMutation);
   if (!pendingMutation) return null;
 
   const { plan } = pendingMutation;

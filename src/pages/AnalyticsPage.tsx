@@ -18,6 +18,9 @@ import { IcebergChart } from '../components/charts/IcebergChart';
 import { EraTimeline } from '../components/charts/EraTimeline';
 import { PodcastCharts } from '../components/charts/PodcastCharts';
 import { VirtualList } from '../components/VirtualList';
+import { AnimatedNumber } from '../components/AnimatedNumber';
+import { HealthRing } from '../components/HealthRing';
+import { EraCompareCard } from '../components/EraCompareCard';
 import { formatDurationMs, formatMinutesHuman, formatNumber, formatShortDate } from '../utils/format';
 
 type RankingTab = 'tracks' | 'artists' | 'albums' | 'genres' | 'shows' | 'episodes';
@@ -168,13 +171,16 @@ export const AnalyticsPage: React.FC = () => {
       <section className="grid-4" aria-label="Key listening metrics">
         <div className="kpi-tile">
           <span className="section-label">Total Listening</span>
-          <span className="kpi-value">{formatMinutesHuman(analytics.totalMinutes)}</span>
+          <span className="kpi-value">
+            <AnimatedNumber value={analytics.totalMinutes} format={(n) => formatMinutesHuman(Math.round(n))} />
+          </span>
           <span className="kpi-meta">{formatNumber(analytics.totalStreams)} total streams</span>
         </div>
         <div className="kpi-tile">
           <span className="section-label">Music vs Podcasts</span>
           <span className="kpi-value">
-            {analytics.musicSharePct}% / {analytics.podcastSharePct}%
+            <AnimatedNumber value={analytics.musicSharePct} format={(n) => `${Math.round(n)}%`} /> /{' '}
+            <AnimatedNumber value={analytics.podcastSharePct} format={(n) => `${Math.round(n)}%`} />
           </span>
           <div className="split-bar">
             <div className="split-bar-music" style={{ width: `${analytics.musicSharePct}%` }} />
@@ -186,14 +192,18 @@ export const AnalyticsPage: React.FC = () => {
         </div>
         <div className="kpi-tile">
           <span className="section-label">Breadth &amp; Discovery</span>
-          <span className="kpi-value">{analytics.uniqueArtists} artists</span>
+          <span className="kpi-value">
+            <AnimatedNumber value={analytics.uniqueArtists} format={(n) => `${Math.round(n)} artists`} />
+          </span>
           <span className="kpi-meta">
             {analytics.uniqueTracks} tracks · {analytics.uniqueShows} shows · {analytics.discovery.discoveryRatePct}% discovery
           </span>
         </div>
         <div className="kpi-tile">
           <span className="section-label">Streaks &amp; Discipline</span>
-          <span className="kpi-value">{analytics.streaks.longestDays}d max</span>
+          <span className="kpi-value">
+            <AnimatedNumber value={analytics.streaks.longestDays} format={(n) => `${Math.round(n)}d max`} />
+          </span>
           <span className="kpi-meta">
             Current {analytics.streaks.currentDays}d · {analytics.completionRatePct}% completion · {analytics.skipRatePct}% skip
           </span>
@@ -262,12 +272,12 @@ export const AnalyticsPage: React.FC = () => {
           {activeRankings.slice(0, 12).map((item, idx) => (
             <div
               key={`${rankingTab}_${item.uri}_${idx}`}
-              className="data-row interactive"
+              className="data-row interactive rank-row"
               onClick={() => openEntity({ type: item.entityType, id: item.id })}
             >
-              <div className="row min-w-0 flex-1">
+              <div className="row min-w-0 flex-1 rank-row-main">
                 <span className="rank-num">{idx + 1}</span>
-                <span style={{ width: 34, textAlign: 'center', flexShrink: 0 }}>
+                <span className="rank-delta-col">
                   {item.rankDelta === null ? (
                     <span className="badge badge-brass">NEW</span>
                   ) : item.rankDelta > 0 ? (
@@ -279,13 +289,13 @@ export const AnalyticsPage: React.FC = () => {
                   )}
                 </span>
                 <SleeveArt seed={item.seed} label={item.name} kind={item.kind} size={40} />
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="truncate" style={{ fontWeight: 600 }}>{item.name}</div>
                   <div className="truncate text-xs muted">{item.subtitle}</div>
                 </div>
               </div>
 
-              <div className="row">
+              <div className="row rank-row-meta">
                 {(rankingTab === 'tracks' || rankingTab === 'episodes') && (
                   <button
                     type="button"
@@ -308,7 +318,7 @@ export const AnalyticsPage: React.FC = () => {
                     <Play size={14} />
                   </button>
                 )}
-                <div style={{ textAlign: 'right', minWidth: 88 }}>
+                <div className="rank-stat-col">
                   <div className="font-mono text-sm" style={{ fontWeight: 600 }}>
                     {sortMetric === 'minutes' ? `${Math.round(item.minutes)}m` : `${item.streams}×`}
                   </div>
@@ -368,11 +378,14 @@ export const AnalyticsPage: React.FC = () => {
             <div className="section-label">Device &amp; Platform Split</div>
             {analytics.devices.map((dev) => (
               <div key={dev.platform} className="row" style={{ gap: 10 }}>
-                <span className="font-mono text-xs" style={{ width: 68 }}>{dev.platform}</span>
+                <span className="font-mono text-xs" style={{ width: 64, flexShrink: 0 }}>{dev.platform}</span>
                 <div className="progress-track flex-1">
                   <div className="progress-fill" style={{ width: `${dev.sharePct}%` }} />
                 </div>
-                <span className="font-mono text-xs muted" style={{ width: 76, textAlign: 'right' }}>
+                <span
+                  className="font-mono text-xs muted"
+                  style={{ minWidth: 104, textAlign: 'right', whiteSpace: 'nowrap', flexShrink: 0 }}
+                >
                   {dev.sharePct}% ({dev.minutes}m)
                 </span>
               </div>
@@ -518,6 +531,9 @@ export const AnalyticsPage: React.FC = () => {
         </div>
       </section>
 
+      {/* Compare Two Years + On This Day Time Capsule */}
+      <EraCompareCard streams={streams} />
+
       {/* Dedicated Podcast Analytics */}
       <section className="stack-md" aria-labelledby="podcast-analytics-heading">
         <div>
@@ -554,9 +570,7 @@ export const AnalyticsPage: React.FC = () => {
                     {pl.itemCount} items · {pl.durationMin}m · {pl.artistDiversityPct}% diversity
                   </div>
                 </div>
-                <span className={`health-score ${pl.score >= 82 ? 'good' : pl.score >= 62 ? 'mid' : 'low'}`}>
-                  {pl.score}
-                </span>
+                <HealthRing score={pl.score} />
               </div>
               <div className="row-wrap">
                 {pl.duplicateCount > 0 && <span className="badge badge-warn">{pl.duplicateCount} dupes</span>}

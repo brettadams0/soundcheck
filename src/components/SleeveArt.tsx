@@ -31,7 +31,7 @@ export const SleeveArt: React.FC<SleeveArtProps> = ({
         alt=""
         width={size}
         height={size}
-        loading="lazy"
+        loading={imageUrl ? 'lazy' : 'eager'}
         onError={(e) => {
           if (e.currentTarget.src !== fallback) {
             e.currentTarget.src = fallback;

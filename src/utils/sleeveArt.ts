@@ -32,7 +32,7 @@ function escapeXml(str: string): string {
     .replace(/'/g, '&apos;');
 }
 
-export function generateSleeveSvg(
+export function generateSleeveInnerSvg(
   seed: string,
   label: string,
   kind: 'music' | 'podcast' = 'music',
@@ -98,12 +98,20 @@ export function generateSleeveSvg(
     `;
   }
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  return `
     <rect width="128" height="128" fill="${bg}"/>
     ${artwork}
     <rect x="8" y="8" width="28" height="18" rx="3" fill="${bg}" opacity="0.82"/>
     <text x="22" y="21" text-anchor="middle" font-family="monospace" font-size="10" font-weight="700" fill="${p2}">${escapeXml(initials)}</text>
-  </svg>`;
+  `;
+}
+
+export function generateSleeveSvg(
+  seed: string,
+  label: string,
+  kind: 'music' | 'podcast' = 'music',
+): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">${generateSleeveInnerSvg(seed, label, kind)}</svg>`;
 }
 
 export function generateSleeveDataUrl(

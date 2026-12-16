@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   HeartHandshake,
+  Image as ImageIcon,
   ListPlus,
   MessageSquareQuote,
   Sparkles,
@@ -48,9 +49,12 @@ export const SharePage: React.FC = () => {
   const [aspect, setAspect] = useState<ShareAspectId>('4:5');
   const [gridSize, setGridSize] = useState<3 | 4 | 5>(3);
   const [exportingPng, setExportingPng] = useState(false);
+  const [copyingImage, setCopyingImage] = useState(false);
+  const [copiedImage, setCopiedImage] = useState(false);
 
   // 6-Slide Mini-Wrapped Story Deck state
   const [slideIdx, setSlideIdx] = useState(0);
+  const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next');
 
   // Zero-server Taste Code Compatibility state
   const myTasteCode = useMemo(() => encodeTasteCode(persona.tasteCodePayload), [persona]);
@@ -128,6 +132,37 @@ export const SharePage: React.FC = () => {
     } finally {
       setExportingPng(false);
     }
+  };
+
+  const handleCopyImageToClipboard = async () => {
+    setCopyingImage(true);
+    try {
+      const { width, height } = getAspectDimensions(aspect);
+      const blob = await exportSvgTo2xPngBlob(svgMarkup, width, height);
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        setCopiedImage(true);
+        setTimeout(() => setCopiedImage(false), 2200);
+        pushToast('Copied 2x PNG artifact to clipboard.');
+      } else {
+        downloadBlob(`soundcheck-${template}-${shareTheme}-2x.png`, blob);
+        pushToast('Clipboard image API unavailable here — downloaded 2x PNG instead.');
+      }
+    } catch {
+      pushToast('Clipboard blocked by browser — use Export 2x PNG instead.');
+    } finally {
+      setCopyingImage(false);
+    }
+  };
+
+  const goPrevSlide = () => {
+    setSlideDir('prev');
+    setSlideIdx((i) => (i === 0 ? storySlides.length - 1 : i - 1));
+  };
+
+  const goNextSlide = () => {
+    setSlideDir('next');
+    setSlideIdx((i) => (i + 1) % storySlides.length);
   };
 
   const handleCopyTasteCode = async () => {
@@ -356,6 +391,16 @@ export const SharePage: React.FC = () => {
               <Download size={15} />
               {exportingPng ? 'Rendering 2x PNG…' : 'Export 2x PNG (CORS-Safe)'}
             </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void handleCopyImageToClipboard()}
+              disabled={copyingImage}
+              data-testid="copy-image-btn"
+            >
+              {copiedImage ? <Check size={15} /> : <ImageIcon size={15} />}
+              {copyingImage ? 'Copying PNG…' : copiedImage ? 'Copied Image!' : 'Copy Image to Clipboard'}
+            </button>
             <button type="button" className="btn" onClick={handleDownloadSvg} data-testid="export-svg-btn">
               <Download size={15} />
               Download Crisp SVG
@@ -377,7 +422,7 @@ export const SharePage: React.FC = () => {
         <div className="card stack-md">
           <div className="row-between">
             <div>
-              <div className="section-label">Interactive Deck</div>
+              <div className="section-label">Interactive Deck · ← / → Keys Supported</div>
               <h2 className="card-title">6-Slide Mini-Wrapped Story</h2>
             </div>
             <span className="font-mono text-xs muted">
@@ -385,20 +430,38 @@ export const SharePage: React.FC = () => {
             </span>
           </div>
 
-          <div className="story-card" data-testid="story-deck-card">
+          <div
+            className="story-card"
+            data-testid="story-deck-card"
+            tabIndex={0}
+            role="region"
+            aria-label="6-Slide Mini-Wrapped Story Deck. Use Left and Right arrow keys to change slides."
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                goNextSlide();
+              } else if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                goPrevSlide();
+              }
+            }}
+          >
             <div className="story-dots">
               {storySlides.map((_, i) => (
                 <button
                   key={i}
                   type="button"
                   className={`story-dot ${i === slideIdx ? 'active' : ''}`}
-                  onClick={() => setSlideIdx(i)}
+                  onClick={() => {
+                    setSlideDir(i >= slideIdx ? 'next' : 'prev');
+                    setSlideIdx(i);
+                  }}
                   aria-label={`Go to slide ${i + 1}`}
                 />
               ))}
             </div>
 
-            <div className="stack-sm">
+            <div key={slideIdx} className={`stack-sm story-slide-body dir-${slideDir}`}>
               <span className="section-label" style={{ color: 'var(--accent-music)' }}>
                 {currentSlide.kicker}
               </span>
@@ -412,16 +475,17 @@ export const SharePage: React.FC = () => {
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setSlideIdx((i) => (i === 0 ? storySlides.length - 1 : i - 1))}
+                onClick={goPrevSlide}
                 data-testid="story-prev-btn"
               >
                 <ArrowLeft size={14} />
                 Prev
               </button>
+              <span className="font-mono text-xs muted">← / → keys</span>
               <button
                 type="button"
                 className="btn btn-sm btn-ink"
-                onClick={() => setSlideIdx((i) => (i + 1) % storySlides.length)}
+                onClick={goNextSlide}
                 data-testid="story-next-btn"
               >
                 Next Slide

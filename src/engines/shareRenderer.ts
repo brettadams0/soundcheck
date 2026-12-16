@@ -1,7 +1,8 @@
 import type { AnalyticsSummary } from './analyticsEngine';
 import type { AudioPersona } from './personaEngine';
-import { formatDurationMs } from '../utils/format';
+import { formatDurationMs, formatMinutesHuman } from '../utils/format';
 import { hashString } from '../utils/prng';
+import { generateSleeveInnerSvg } from '../utils/sleeveArt';
 
 export type ShareTemplateId = 'receipt' | 'iceberg' | 'vinyl' | 'grid' | 'festival';
 export type ShareThemeId = 'paper' | 'tape' | 'thermal' | 'cobalt';
@@ -108,10 +109,13 @@ export function renderShareSvg(
       .join('');
 
     const footerY = height - 110;
-    const barcodeBars = Array.from({ length: 42 }, (_, i) => {
+    const totalStr = formatMinutesHuman(analytics.totalMinutes);
+    const barcodeCount = Math.floor((width - pad * 2 - 40) / 9);
+    const barcodeStartX = Math.round((width - barcodeCount * 9) / 2);
+    const barcodeBars = Array.from({ length: barcodeCount }, (_, i) => {
       const h = hashString(`${opts.displayName}:${i}`);
       const w = (h % 3) + 1.5;
-      return `<rect x="${pad + 42 + i * 9}" y="${footerY + 46}" width="${w}" height="28" fill="${p.ink}" opacity="0.85"/>`;
+      return `<rect x="${barcodeStartX + i * 9}" y="${footerY + 46}" width="${w}" height="28" fill="${p.ink}" opacity="0.85"/>`;
     }).join('');
 
     body = `
@@ -124,9 +128,9 @@ export function renderShareSvg(
       <line x1="${pad + 8}" y1="154" x2="${width - pad - 8}" y2="154" stroke="${p.border}"/>
       ${rows}
       <line x1="${pad + 8}" y1="${footerY - 12}" x2="${width - pad - 8}" y2="${footerY - 12}" stroke="${p.border}" stroke-dasharray="4 4"/>
-      <text x="${pad + 8}" y="${footerY + 10}" font-family="monospace" font-size="13" font-weight="700" fill="${p.ink}">TOTAL LOGGED (${analytics.totalStreams} STREAMS)</text>
-      <text x="${width - pad - 8}" y="${footerY + 10}" text-anchor="end" font-family="monospace" font-size="13" font-weight="700" fill="${p.accent}">${Math.round(totalMins)}m TOP / ${analytics.totalMinutes}m ALL</text>
-      <text x="${pad + 8}" y="${footerY + 28}" font-family="monospace" font-size="10.5" fill="${p.muted}">MUSIC ${analytics.musicSharePct}% · PODCASTS ${analytics.podcastSharePct}% · OBSCURITY ${analytics.obscurityIndex}/100</text>
+      <text x="${pad + 8}" y="${footerY + 10}" font-family="monospace" font-size="12.5" font-weight="700" fill="${p.ink}">TOTAL (${analytics.totalStreams.toLocaleString()} PLAYS)</text>
+      <text x="${width - pad - 8}" y="${footerY + 10}" text-anchor="end" font-family="monospace" font-size="12.5" font-weight="700" fill="${p.accent}">${esc(totalStr)}</text>
+      <text x="${pad + 8}" y="${footerY + 28}" font-family="monospace" font-size="10" fill="${p.muted}">TOP ${items.length}: ${Math.round(totalMins)}m · MUS ${analytics.musicSharePct}% / POD ${analytics.podcastSharePct}% · OBSCURITY ${analytics.obscurityIndex}</text>
       ${barcodeBars}
     `;
   } else if (opts.template === 'iceberg') {
@@ -189,12 +193,19 @@ export function renderShareSvg(
   } else if (opts.template === 'grid') {
     const n = opts.gridSize;
     const albums = [...analytics.topAlbums, ...analytics.topShows].slice(0, n * n);
-    const gridArea = Math.min(width - pad * 2, height - 150);
+    const gridArea = Math.min(width - pad * 2, height - 156);
     const gap = 8;
     const cell = Math.floor((gridArea - gap * (n - 1)) / n);
     const startX = Math.round((width - (cell * n + gap * (n - 1))) / 2);
     const startY = 104;
-    const tileColors = [p.accent, p.secondary, '#C88A1E', '#3A3630', '#5E7262'];
+
+    const clipDefs = Array.from({ length: n * n }, (_, idx) => {
+      const col = idx % n;
+      const row = Math.floor(idx / n);
+      const x = startX + col * (cell + gap);
+      const y = startY + row * (cell + gap);
+      return `<clipPath id="sc-cell-${idx}"><rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="4"/></clipPath>`;
+    }).join('');
 
     const cells = Array.from({ length: n * n }, (_, idx) => {
       const col = idx % n;
@@ -202,19 +213,31 @@ export function renderShareSvg(
       const x = startX + col * (cell + gap);
       const y = startY + row * (cell + gap);
       const item = albums[idx];
-      const fill = tileColors[idx % tileColors.length]!;
-      const label = item ? trunc(item.name, n >= 5 ? 10 : 15) : `Cut #${idx + 1}`;
+      const seed = item?.seed ?? `grid_slot_${idx}`;
+      const rawName = item?.name ?? `Cut #${idx + 1}`;
+      const kind = item?.kind ?? 'music';
+      const label = trunc(rawName, n >= 5 ? 11 : n === 4 ? 14 : 18);
+      const sleeveInner = generateSleeveInnerSvg(seed, rawName, kind);
+      const captionH = n >= 5 ? 20 : 24;
+
       return `
-        <rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="4" fill="${fill}" opacity="${0.82 + (idx % 2) * 0.14}"/>
-        <circle cx="${x + cell * 0.5}" cy="${y + cell * 0.42}" r="${Math.round(cell * 0.22)}" fill="${p.panel}" opacity="0.22"/>
-        <text x="${x + 8}" y="${y + cell - 10}" font-family="monospace" font-size="${n >= 5 ? 8.5 : 10}" font-weight="600" fill="#FFFDF9">${esc(label)}</text>
+        <g clip-path="url(#sc-cell-${idx})" data-sleeve-tile="${idx}">
+          <svg x="${x}" y="${y}" width="${cell}" height="${cell}" viewBox="0 0 128 128" preserveAspectRatio="xMidYMid slice">
+            ${sleeveInner}
+          </svg>
+          <rect x="${x}" y="${y + cell - captionH}" width="${cell}" height="${captionH}" fill="#171614" opacity="0.78"/>
+          <text x="${x + 7}" y="${y + cell - (n >= 5 ? 6 : 8)}" font-family="monospace" font-size="${n >= 5 ? 8.5 : 10}" font-weight="600" fill="#FFFDF9">${esc(label)}</text>
+        </g>
+        <rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="4" fill="none" stroke="${p.border}" stroke-width="1"/>
       `;
     }).join('');
 
     body = `
+      <defs>${clipDefs}</defs>
       <text x="${pad}" y="58" font-family="Georgia, serif" font-size="32" fill="${p.ink}">${n}×${n} Rotation Sleeve Grid</text>
-      <text x="${pad}" y="82" font-family="monospace" font-size="11" fill="${p.muted}">${esc(opts.displayName)} · ${analytics.totalMinutes.toLocaleString()} MIN LOGGED · SOUNDCHECK</text>
+      <text x="${pad}" y="82" font-family="monospace" font-size="11" fill="${p.muted}">${esc(opts.displayName)} · ${formatMinutesHuman(analytics.totalMinutes).toUpperCase()} · SOUNDCHECK</text>
       ${cells}
+      <text x="${pad}" y="${height - pad + 4}" font-family="monospace" font-size="10" fill="${p.muted}">CUSTOM MID-CENTURY SLEEVES · BRETTADAMS.CA/SOUNDCHECK</text>
     `;
   } else {
     // Festival Poster

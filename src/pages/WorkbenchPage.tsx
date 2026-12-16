@@ -690,7 +690,7 @@ export const WorkbenchPage: React.FC = () => {
                   return (
                     <div
                       key={`${item.uid}_${idx}`}
-                      className="data-row"
+                      className="data-row curator-item-row"
                       draggable={!selectedPlaylist.readOnly && sortBy === 'custom'}
                       onDragStart={() => setDragIdx(idx)}
                       onDragOver={(e) => e.preventDefault()}
@@ -701,7 +701,7 @@ export const WorkbenchPage: React.FC = () => {
                         setDragIdx(null);
                       }}
                     >
-                      <div className="row min-w-0 flex-1">
+                      <div className="row min-w-0 flex-1 curator-item-main">
                         <span className="rank-num">{idx + 1}</span>
                         <SleeveArt
                           seed={item.track?.id ?? item.episode?.id ?? item.uri}
@@ -709,7 +709,7 @@ export const WorkbenchPage: React.FC = () => {
                           kind={item.itemType === 'episode' ? 'podcast' : 'music'}
                           size={36}
                         />
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <button
                             type="button"
                             className="entity-link truncate"
@@ -727,12 +727,14 @@ export const WorkbenchPage: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="row">
+                      <div className="row curator-item-actions">
                         {item.isLocal && <span className="badge">Local File</span>}
                         {item.track && !item.track.isAvailable && (
                           <span className="badge badge-danger">Unavailable</span>
                         )}
-                        <span className="font-mono text-xs muted">{formatDurationMs(dur)}</span>
+                        <span className="font-mono text-xs muted" style={{ whiteSpace: 'nowrap' }}>
+                          {formatDurationMs(dur)}
+                        </span>
                         <button
                           type="button"
                           className="btn btn-ghost btn-icon"
@@ -780,25 +782,36 @@ export const WorkbenchPage: React.FC = () => {
                 })}
               </div>
 
-              {/* Power Mode / Re-import box */}
-              {!selectedPlaylist.readOnly && (
-                <div className="card card-compact stack-sm" style={{ background: 'var(--bg-canvas)' }}>
-                  <div className="section-label">Re-Import from CSV / JSON / Spotify URIs</div>
-                  <div className="row">
-                    <input
-                      type="text"
-                      className="input font-mono text-xs"
-                      placeholder="Paste CSV/JSON export or spotify:track:… URIs"
-                      value={reimportText}
-                      onChange={(e) => setReimportText(e.target.value)}
-                    />
-                    <button type="button" className="btn btn-sm" onClick={handleReimport}>
-                      <Upload size={13} />
-                      Re-Import
+              {/* Power Mode / Raw URI Re-import box */}
+              {!selectedPlaylist.readOnly &&
+                (uxMode === 'power' ? (
+                  <div className="card card-compact stack-sm" style={{ background: 'var(--bg-canvas)' }} data-testid="reimport-panel">
+                    <div className="section-label">Power Mode · Re-Import from CSV / JSON / Spotify URIs</div>
+                    <div className="row">
+                      <input
+                        type="text"
+                        className="input font-mono text-xs"
+                        placeholder="Paste CSV/JSON export or spotify:track:… URIs"
+                        value={reimportText}
+                        onChange={(e) => setReimportText(e.target.value)}
+                      />
+                      <button type="button" className="btn btn-sm" onClick={handleReimport}>
+                        <Upload size={13} />
+                        Re-Import
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="callout row-between row-wrap" data-testid="guided-reimport-prompt">
+                    <span className="text-xs muted">
+                      Want to bulk-paste raw CSV, JSON, or Spotify URIs? Switch to Power Mode for advanced tools.
+                    </span>
+                    <button type="button" className="btn btn-sm" onClick={() => setUxMode('power')}>
+                      <Sliders size={13} />
+                      Switch to Power Mode
                     </button>
                   </div>
-                </div>
-              )}
+                ))}
             </section>
           )}
 
@@ -1188,10 +1201,48 @@ export const WorkbenchPage: React.FC = () => {
                 {uxMode === 'guided' && (
                   <button type="button" className="btn btn-sm" onClick={() => setUxMode('power')}>
                     <Sliders size={13} />
-                    Unlock Power Regex
+                    Switch to Power Mode for Regex
                   </button>
                 )}
               </div>
+
+              {uxMode === 'guided' && (
+                <div className="callout row-between row-wrap">
+                  <span className="text-xs muted">
+                    Pick a ready-made recipe below or customize simple plain-English rules. Switch to Power Mode anytime for regex pattern matching.
+                  </span>
+                  <div className="row-wrap">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setSmartName('Zero-Skip Favorites');
+                        setCombinator('AND');
+                        setConditions([
+                          { id: 'g1', field: 'plays', operator: 'gt', value: '5' },
+                          { id: 'g2', field: 'skipRate', operator: 'lt', value: '10' },
+                        ]);
+                      }}
+                    >
+                      Zero-Skip Hits
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setSmartName('Pre-2000 Classics');
+                        setCombinator('AND');
+                        setConditions([
+                          { id: 'g3', field: 'releaseYear', operator: 'lt', value: '2000' },
+                          { id: 'g4', field: 'available', operator: 'is', value: 'true' },
+                        ]);
+                      }}
+                    >
+                      Pre-2000 Classics
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="row-wrap">
                 <label className="text-xs muted" htmlFor="smart-comb">Match:</label>
@@ -1330,6 +1381,23 @@ export const WorkbenchPage: React.FC = () => {
           )}
 
           {tab === 'ops' && selectedPlaylist && comparePlaylist && (
+            uxMode === 'guided' ? (
+              <section className="card stack-md" data-testid="guided-ops-prompt">
+                <div>
+                  <div className="section-label">Power Mode Tool · Set Math &amp; Partitioning</div>
+                  <h2 className="card-title" style={{ marginTop: 4 }}>Compare, Diff &amp; Split Playlists</h2>
+                  <p className="card-subtitle">
+                    Guided Mode keeps your workspace calm by tucking away set-math diffing (A ∪ B / A − B) and multi-bucket splitting. Switch to Power Mode whenever you want full playlist set operations.
+                  </p>
+                </div>
+                <div>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setUxMode('power')}>
+                    <Sliders size={14} />
+                    Switch to Power Mode for Advanced Tools
+                  </button>
+                </div>
+              </section>
+            ) : (
             <div className="stack-md">
               <section className="card stack-md">
                 <div className="row-between" style={{ flexWrap: 'wrap' }}>
@@ -1457,6 +1525,7 @@ export const WorkbenchPage: React.FC = () => {
                 </div>
               </section>
             </div>
+            )
           )}
 
           {tab === 'bridge' && (
