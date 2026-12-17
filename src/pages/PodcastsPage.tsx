@@ -98,9 +98,32 @@ export const PodcastsPage: React.FC = () => {
     );
   };
 
+  const savedUriSet = useMemo(
+    () => new Set(library.savedEpisodes.map((e) => e.uri)),
+    [library.savedEpisodes],
+  );
+  const validSelectedUris = useMemo(
+    () => Array.from(selectedUris).filter((u) => savedUriSet.has(u)),
+    [selectedUris, savedUriSet],
+  );
+  const allVisibleSelected =
+    visibleEpisodes.length > 0 && visibleEpisodes.every((e) => selectedUris.has(e.uri));
+
+  const toggleSelectAllVisible = () => {
+    setSelectedUris((prev) => {
+      const next = new Set(Array.from(prev).filter((u) => savedUriSet.has(u)));
+      if (allVisibleSelected) {
+        for (const ep of visibleEpisodes) next.delete(ep.uri);
+      } else {
+        for (const ep of visibleEpisodes) next.add(ep.uri);
+      }
+      return next;
+    });
+  };
+
   const toggleSelect = (uri: string) => {
     setSelectedUris((prev) => {
-      const next = new Set(prev);
+      const next = new Set(Array.from(prev).filter((u) => savedUriSet.has(u)));
       if (next.has(uri)) next.delete(uri);
       else next.add(uri);
       return next;
@@ -177,39 +200,52 @@ export const PodcastsPage: React.FC = () => {
               >
                 Sweep &gt;6mo ({buckets.staleOver6Mo.length})
               </button>
-              {selectedUris.size > 0 && (
+              {validSelectedUris.length > 0 && (
                 <button
                   type="button"
                   className="btn btn-sm btn-danger"
-                  onClick={() => sweepEpisodes('Selected Episodes', Array.from(selectedUris))}
+                  onClick={() => sweepEpisodes('Selected Episodes', validSelectedUris)}
+                  data-testid="remove-selected-episodes-btn"
                 >
                   <Trash2 size={13} />
-                  Remove Selected ({selectedUris.size})
+                  Remove Selected ({validSelectedUris.length})
                 </button>
               )}
             </div>
           </div>
 
-          <div className="tabs">
-            {(
-              [
-                ['all', `All (${library.savedEpisodes.length})`],
-                ['finished', `Finished (${buckets.finished.length})`],
-                ['abandoned', `Abandoned (${buckets.abandoned.length})`],
-                ['stale', `>6 Months (${buckets.staleOver6Mo.length})`],
-                ['inProgress', `In Progress (${buckets.inProgress.length})`],
-                ['unplayed', `Unplayed (${buckets.unplayed.length})`],
-              ] as const
-            ).map(([key, lbl]) => (
+          <div className="row-between row-wrap">
+            <div className="tabs">
+              {(
+                [
+                  ['all', `All (${library.savedEpisodes.length})`],
+                  ['finished', `Finished (${buckets.finished.length})`],
+                  ['abandoned', `Abandoned (${buckets.abandoned.length})`],
+                  ['stale', `>6 Months (${buckets.staleOver6Mo.length})`],
+                  ['inProgress', `In Progress (${buckets.inProgress.length})`],
+                  ['unplayed', `Unplayed (${buckets.unplayed.length})`],
+                ] as const
+              ).map(([key, lbl]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`tab-btn ${bucketFilter === key ? 'active' : ''}`}
+                  onClick={() => setBucketFilter(key)}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            {visibleEpisodes.length > 0 && (
               <button
-                key={key}
                 type="button"
-                className={`tab-btn ${bucketFilter === key ? 'active' : ''}`}
-                onClick={() => setBucketFilter(key)}
+                className="btn btn-sm"
+                onClick={toggleSelectAllVisible}
+                data-testid="toggle-select-visible-episodes"
               >
-                {lbl}
+                {allVisibleSelected ? 'Clear selection' : `Select visible (${visibleEpisodes.length})`}
               </button>
-            ))}
+            )}
           </div>
 
           <div className="data-list">
@@ -339,6 +375,11 @@ export const PodcastsPage: React.FC = () => {
               </article>
             ))}
           </div>
+          {backlogByShow.length === 0 && (
+            <div className="card">
+              <p className="text-sm muted">Zero unplayed episodes left in your podcast backlog.</p>
+            </div>
+          )}
         </section>
       )}
 
@@ -450,6 +491,9 @@ export const PodcastsPage: React.FC = () => {
                 <span className="font-mono text-xs">{formatDurationMs(item.remainingMs)}</span>
               </div>
             ))}
+            {commutePack.items.length === 0 && (
+              <p className="text-sm muted">No unplayed episodes or tracks fit this duration right now.</p>
+            )}
           </div>
         </section>
       )}
@@ -517,6 +561,9 @@ export const PodcastsPage: React.FC = () => {
                 </div>
               </div>
             ))}
+            {showAudits.length === 0 && (
+              <p className="text-sm muted">No followed podcast shows in this library.</p>
+            )}
           </div>
         </section>
       )}
@@ -570,6 +617,9 @@ export const PodcastsPage: React.FC = () => {
                 </div>
               );
             })}
+            {fitPodcasts.length === 0 && (
+              <p className="text-sm muted">All saved episodes are finished — nothing waiting in Up Next.</p>
+            )}
           </div>
         </section>
       )}

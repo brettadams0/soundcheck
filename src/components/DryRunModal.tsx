@@ -1,11 +1,15 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { AlertTriangle, CheckCircle2, ShieldCheck, X } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import { useEscapeKey } from '../utils/useEscapeKey';
+import { useDialogFocus } from '../utils/useDialogFocus';
 
 export const DryRunModal: React.FC = () => {
   const { pendingMutation, isMutating, confirmMutation, cancelMutation } = useSoundcheck();
-  useEscapeKey(Boolean(pendingMutation) && !isMutating, cancelMutation);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const isOpen = Boolean(pendingMutation);
+  useEscapeKey(isOpen && !isMutating, cancelMutation);
+  useDialogFocus(isOpen, panelRef);
   if (!pendingMutation) return null;
 
   const { plan } = pendingMutation;
@@ -20,8 +24,11 @@ export const DryRunModal: React.FC = () => {
       aria-modal="true"
       aria-labelledby="dry-run-title"
       data-testid="dry-run-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isMutating) cancelMutation();
+      }}
     >
-      <div className="modal-panel">
+      <div ref={panelRef} tabIndex={-1} className="modal-panel">
         <div className="modal-header">
           <div>
             <div className="section-label">Dry-Run Diff Preview · Snapshot Protected</div>

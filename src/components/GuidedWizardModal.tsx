@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Sparkles, X } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import {
@@ -12,6 +12,7 @@ import {
 import type { SmartRuleSet } from '../types/domain';
 import { formatDurationMs, formatRelativeDays } from '../utils/format';
 import { useEscapeKey } from '../utils/useEscapeKey';
+import { useDialogFocus } from '../utils/useDialogFocus';
 
 const SMART_TEMPLATES: { id: string; label: string; desc: string; rules: SmartRuleSet }[] = [
   {
@@ -57,9 +58,21 @@ const SMART_TEMPLATES: { id: string; label: string; desc: string; rules: SmartRu
 ];
 
 export const GuidedWizardModal: React.FC = () => {
-  const { activeWizardId, closeWizard, library, streams, requestMutation, navigate } = useSoundcheck();
+  const { activeWizardId, closeWizard, library, streams, requestMutation, navigate, pendingMutation } = useSoundcheck();
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  useEscapeKey(Boolean(activeWizardId), closeWizard);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  const handleClose = useCallback(() => {
+    setStep(1);
+    closeWizard();
+  }, [closeWizard]);
+
+  useEffect(() => {
+    setStep(1);
+  }, [activeWizardId]);
+
+  useEscapeKey(Boolean(activeWizardId) && !pendingMutation, handleClose);
+  useDialogFocus(Boolean(activeWizardId), panelRef);
 
   // Wizard-specific parameters
   const [staleMonths, setStaleMonths] = useState(12);
@@ -75,15 +88,16 @@ export const GuidedWizardModal: React.FC = () => {
   );
 
   const selectedPlaylist = useMemo(
-    () => library.playlists.find((p) => p.id === dedupeTarget) ?? null,
+    () => library.playlists.find((p) => !p.readOnly && p.id === dedupeTarget) ?? null,
     [library.playlists, dedupeTarget],
   );
+  const effectiveDedupeTarget = selectedPlaylist ? selectedPlaylist.id : 'liked';
 
   const dupeMatches = useMemo(() => {
-    if (dedupeTarget === 'liked') return detectTrackDuplicates(library.likedTracks);
+    if (effectiveDedupeTarget === 'liked') return detectTrackDuplicates(library.likedTracks);
     if (selectedPlaylist) return detectPlaylistDuplicates(selectedPlaylist.items);
     return [];
-  }, [dedupeTarget, library.likedTracks, selectedPlaylist]);
+  }, [effectiveDedupeTarget, library.likedTracks, selectedPlaylist]);
 
   const podBuckets = useMemo(() => categorizeSavedEpisodes(library.savedEpisodes), [library.savedEpisodes]);
   const podTargets =
@@ -110,6 +124,20 @@ export const GuidedWizardModal: React.FC = () => {
     [library.likedTracks, streams, activeTemplate],
   );
 
+  const matchCount =
+    activeWizardId === 'clean-stale'
+      ? staleCandidates.length
+      : activeWizardId === 'deduplicate'
+        ? dupeMatches.length
+        : activeWizardId === 'sweep-podcasts'
+          ? podTargets.length
+          : activeWizardId === 'pack-commute'
+            ? commuteResult.items.length
+            : activeWizardId === 'smart-playlist'
+              ? smartMatches.length
+              : 1;
+  const canExecute = activeWizardId === 'share-card' || matchCount > 0;
+
   if (!activeWizardId) return null;
 
   const titles: Record<string, string> = {
@@ -119,11 +147,6 @@ export const GuidedWizardModal: React.FC = () => {
     'pack-commute': 'Pack My Commute',
     'smart-playlist': 'Build a Smart Playlist',
     'share-card': 'Generate Share Card',
-  };
-
-  const handleClose = () => {
-    setStep(1);
-    closeWizard();
   };
 
   const handleExecute = () => {
@@ -154,7 +177,7 @@ export const GuidedWizardModal: React.FC = () => {
     }
 
     if (activeWizardId === 'deduplicate' && dupeMatches.length > 0) {
-      if (dedupeTarget === 'liked') {
+      if (effectiveDedupeTarget === 'liked') {
         const uris = dupeMatches.map((m) => m.removeUri);
         requestMutation(
           {
@@ -294,8 +317,11 @@ export const GuidedWizardModal: React.FC = () => {
       aria-modal="true"
       aria-labelledby="wizard-modal-title"
       data-testid="guided-wizard-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleClose();
+      }}
     >
-      <div className="modal-panel">
+      <div ref={panelRef} tabIndex={-1} className="modal-panel">
         <div className="modal-header">
           <div>
             <div className="section-label">Guided 3-Step Quick Action</div>
@@ -366,12 +392,20 @@ export const GuidedWizardModal: React.FC = () => {
                 </div>
               )}
               {step === 3 && (
-                <div className="callout callout-ok">
-                  <Sparkles size={18} />
-                  <p className="text-sm">
-                    Ready to open Dry-Run Diff Preview for <strong>{staleCandidates.length}</strong> stale tracks. Nothing changes until you confirm the diff, and a snapshot will be saved for 1-click Undo.
-                  </p>
-                </div>
+                staleCandidates.length > 0 ? (
+                  <div className="callout callout-ok">
+                    <Sparkles size={18} />
+                    <p className="text-sm">
+                      Ready to open Dry-Run Diff Preview for <strong>{staleCandidates.length}</strong> stale tracks. Nothing changes until you confirm the diff, and a snapshot will be saved for 1-click Undo.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="callout" data-testid="wizard-empty-step3">
+                    <p className="text-sm muted">
+                      No stale tracks matched this threshold. Go back to Step 1 to lower the inactivity window.
+                    </p>
+                  </div>
+                )
               )}
             </>
           )}
@@ -388,7 +422,7 @@ export const GuidedWizardModal: React.FC = () => {
                     <select
                       id="wiz-dedupe-target"
                       className="select"
-                      value={dedupeTarget}
+                      value={effectiveDedupeTarget}
                       onChange={(e) => setDedupeTarget(e.target.value)}
                     >
                       <option value="liked">Liked Songs ({library.likedTracks.length} tracks)</option>
@@ -423,12 +457,20 @@ export const GuidedWizardModal: React.FC = () => {
                 </div>
               )}
               {step === 3 && (
-                <div className="callout callout-ok">
-                  <Sparkles size={18} />
-                  <p className="text-sm">
-                    Ready to preview removal of <strong>{dupeMatches.length}</strong> duplicates while preserving your earliest original copy.
-                  </p>
-                </div>
+                dupeMatches.length > 0 ? (
+                  <div className="callout callout-ok">
+                    <Sparkles size={18} />
+                    <p className="text-sm">
+                      Ready to preview removal of <strong>{dupeMatches.length}</strong> duplicates while preserving your earliest original copy.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="callout" data-testid="wizard-empty-step3">
+                    <p className="text-sm muted">
+                      Zero duplicates found in this target — everything is already clean. Go back to pick another playlist.
+                    </p>
+                  </div>
+                )
               )}
             </>
           )}
@@ -480,12 +522,20 @@ export const GuidedWizardModal: React.FC = () => {
                 </div>
               )}
               {step === 3 && (
-                <div className="callout callout-ok">
-                  <Sparkles size={18} />
-                  <p className="text-sm">
-                    Ready to open Dry-Run Diff Preview to sweep <strong>{podTargets.length}</strong> podcast episodes with instant Undo protection.
-                  </p>
-                </div>
+                podTargets.length > 0 ? (
+                  <div className="callout callout-ok">
+                    <Sparkles size={18} />
+                    <p className="text-sm">
+                      Ready to open Dry-Run Diff Preview to sweep <strong>{podTargets.length}</strong> podcast episodes with instant Undo protection.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="callout" data-testid="wizard-empty-step3">
+                    <p className="text-sm muted">
+                      No episodes in this bucket right now. Go back to pick another cleanup filter.
+                    </p>
+                  </div>
+                )
               )}
             </>
           )}
@@ -543,12 +593,20 @@ export const GuidedWizardModal: React.FC = () => {
                 </div>
               )}
               {step === 3 && (
-                <div className="callout callout-ok">
-                  <Sparkles size={18} />
-                  <p className="text-sm">
-                    Ready to save this exact-fit <strong>{commuteResult.totalMinutes}-minute</strong> queue as a fresh playlist.
-                  </p>
-                </div>
+                commuteResult.items.length > 0 ? (
+                  <div className="callout callout-ok">
+                    <Sparkles size={18} />
+                    <p className="text-sm">
+                      Ready to save this exact-fit <strong>{commuteResult.totalMinutes}-minute</strong> queue as a fresh playlist.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="callout" data-testid="wizard-empty-step3">
+                    <p className="text-sm muted">
+                      No playable items fit this commute target. Try switching the mix or duration in Step 1.
+                    </p>
+                  </div>
+                )
               )}
             </>
           )}
@@ -596,12 +654,20 @@ export const GuidedWizardModal: React.FC = () => {
                 </div>
               )}
               {step === 3 && (
-                <div className="callout callout-ok">
-                  <Sparkles size={18} />
-                  <p className="text-sm">
-                    Ready to create <strong>{activeTemplate.label}</strong> with <strong>{smartMatches.length}</strong> matched tracks.
-                  </p>
-                </div>
+                smartMatches.length > 0 ? (
+                  <div className="callout callout-ok">
+                    <Sparkles size={18} />
+                    <p className="text-sm">
+                      Ready to create <strong>{activeTemplate.label}</strong> with <strong>{smartMatches.length}</strong> matched tracks.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="callout" data-testid="wizard-empty-step3">
+                    <p className="text-sm muted">
+                      No tracks matched this recipe in the current library. Go back to pick another template.
+                    </p>
+                  </div>
+                )
               )}
             </>
           )}
@@ -644,6 +710,7 @@ export const GuidedWizardModal: React.FC = () => {
               type="button"
               className="btn btn-primary"
               onClick={handleExecute}
+              disabled={!canExecute}
               data-testid="wizard-finish-btn"
             >
               {activeWizardId === 'share-card' ? 'Open Share Studio' : 'Open Dry-Run Preview'}

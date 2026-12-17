@@ -437,4 +437,109 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await page.getByTestId('header-signout-btn').click();
     await expect(page.getByTestId('data-mode-pill')).toContainText(/Sample data/i);
   });
+
+  test('verifies Guided Wizard step reset, empty-match guard, layered Escape priority, and keyboard row activation', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+
+    await page.goto('#/');
+
+    // Open Deduplicate wizard, advance to Step 2, dismiss with Escape, reopen -> must start on Step 1
+    await page.getByTestId('wizard-launch-deduplicate').click();
+    await expect(page.getByTestId('guided-wizard-modal')).toBeVisible();
+    await page.getByTestId('wizard-next-btn').click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('guided-wizard-modal')).toBeHidden();
+
+    await page.getByTestId('wizard-launch-deduplicate').click();
+    await expect(page.getByLabel(/Choose Library or Playlist/i)).toBeVisible();
+
+    // Run Deduplicate on Liked Songs to clean all dupes
+    await page.getByTestId('wizard-next-btn').click();
+    await page.getByTestId('wizard-next-btn').click();
+    await page.getByTestId('wizard-finish-btn').click();
+    await page.getByTestId('dry-run-confirm').click();
+    await expect(page.getByTestId('dry-run-modal')).toBeHidden();
+
+    // Reopen Deduplicate on Liked Songs -> Step 3 must show empty guard and disable finish button
+    await page.getByTestId('wizard-launch-deduplicate').click();
+    await page.getByTestId('wizard-next-btn').click();
+    await page.getByTestId('wizard-next-btn').click();
+    await expect(page.getByTestId('wizard-empty-step3')).toBeVisible();
+    await expect(page.getByTestId('wizard-finish-btn')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('guided-wizard-modal')).toBeHidden();
+
+    // Keyboard Enter on Top Track row opens EntityDetailDrawer, and Escape dismisses it cleanly
+    const firstTrackRow = page.locator('.data-row.interactive').first();
+    await firstTrackRow.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('entity-detail-drawer')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('entity-detail-drawer')).toBeHidden();
+
+    // Backdrop click closes GuidedWizardModal
+    await page.getByTestId('wizard-launch-clean-stale').click();
+    await expect(page.getByTestId('guided-wizard-modal')).toBeVisible();
+    await page.getByTestId('guided-wizard-modal').click({ position: { x: 8, y: 8 } });
+    await expect(page.getByTestId('guided-wizard-modal')).toBeHidden();
+
+    expect(errors).toEqual([]);
+  });
+
+  test('verifies Virtual Folders assignment, Analytics VirtualList search after scroll, Podcast select-all, and Share fallback Blend', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+
+    // Workbench: create a virtual folder via Enter, assign active playlist, filter by it
+    await page.goto('#/workbench');
+    const folderInput = page.getByLabel('New virtual folder name');
+    await folderInput.fill('Weekend Vinyl');
+    await folderInput.press('Enter');
+    const assignChip = page.getByRole('button', { name: /\+ Weekend Vinyl/i });
+    await expect(assignChip).toBeVisible();
+    await assignChip.click();
+    await expect(page.getByRole('button', { name: /✓ Weekend Vinyl/i })).toHaveAttribute('aria-pressed', 'true');
+
+    // Filter sidebar by the new virtual folder
+    await page.getByRole('button', { name: 'Weekend Vinyl', exact: true }).click();
+    await expect(page.locator('[data-testid^="playlist-item-"]')).toHaveCount(1);
+
+    // Analytics: filter Rankings to Podcasts while on Tracks tab -> empty state & disabled Save button
+    await page.goto('#/analytics');
+    await page.getByTestId('filter-podcast').click();
+    await expect(page.getByTestId('rankings-empty-state')).toBeVisible();
+    await expect(page.getByTestId('save-top-playlist-btn')).toBeDisabled();
+    await page.getByTestId('filter-all').click();
+    await expect(page.getByTestId('save-top-playlist-btn')).toBeEnabled();
+
+    // Scroll virtualized listening log far down, then search -> filtered rows must render visibly (not blank)
+    const logRegion = page.getByRole('region', { name: 'Virtualized listening log' });
+    await logRegion.evaluate((el) => {
+      el.scrollTop = 6000;
+    });
+    await page.getByLabel('Search listening history').fill('Khruangbin');
+    await expect(logRegion.getByText('Khruangbin').first()).toBeVisible();
+
+    // Podcasts: select visible episodes and verify batch Remove Selected button
+    await page.goto('#/podcasts');
+    await page.getByTestId('toggle-select-visible-episodes').click();
+    await expect(page.getByTestId('remove-selected-episodes-btn')).toBeVisible();
+    await page.getByTestId('toggle-select-visible-episodes').click();
+    await expect(page.getByTestId('remove-selected-episodes-btn')).toBeHidden();
+
+    // Share Studio: invalid code -> Load sample friend restores match
+    await page.goto('#/share');
+    await page.getByLabel(/Compare with Friend/i).fill('BAD_CODE');
+    await page.getByTestId('reset-friend-code-btn').click();
+    await expect(page.getByTestId('compatibility-result')).toContainText('% Match');
+
+    expect(errors).toEqual([]);
+  });
 });

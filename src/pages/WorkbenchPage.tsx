@@ -55,6 +55,7 @@ export const WorkbenchPage: React.FC = () => {
     folders,
     pinnedPlaylistIds,
     createFolder,
+    togglePlaylistInFolder,
     togglePinPlaylist,
     requestMutation,
     openEntity,
@@ -186,12 +187,27 @@ export const WorkbenchPage: React.FC = () => {
     [selectedPlaylist, splitMode],
   );
 
+  const effectiveBridgeStartId = useMemo(
+    () =>
+      availableTracks.some((t) => t.id === bridgeStartId)
+        ? bridgeStartId
+        : (availableTracks[0]?.id ?? ''),
+    [availableTracks, bridgeStartId],
+  );
+  const effectiveBridgeEndId = useMemo(
+    () =>
+      availableTracks.some((t) => t.id === bridgeEndId)
+        ? bridgeEndId
+        : (availableTracks[Math.min(40, Math.max(0, availableTracks.length - 1))]?.id ?? ''),
+    [availableTracks, bridgeEndId],
+  );
+
   const bridgePath = useMemo(() => {
-    const start = availableTracks.find((t) => t.id === bridgeStartId) ?? availableTracks[0];
-    const end = availableTracks.find((t) => t.id === bridgeEndId) ?? availableTracks[availableTracks.length - 1];
+    const start = availableTracks.find((t) => t.id === effectiveBridgeStartId);
+    const end = availableTracks.find((t) => t.id === effectiveBridgeEndId);
     if (!start || !end || start.id === end.id) return [];
     return buildSonicBridge(start, end, availableTracks, bridgeSteps);
-  }, [availableTracks, bridgeStartId, bridgeEndId, bridgeSteps]);
+  }, [availableTracks, effectiveBridgeStartId, effectiveBridgeEndId, bridgeSteps]);
 
   // Actions — ALL write ops go through Dry-Run Diff Preview + Restore Snapshot
   const handleCreatePlaylist = () => {
@@ -463,12 +479,20 @@ export const WorkbenchPage: React.FC = () => {
                 placeholder="New virtual folder…"
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newFolderName.trim()) {
+                    e.preventDefault();
+                    createFolder(newFolderName);
+                    setNewFolderName('');
+                  }
+                }}
                 aria-label="New virtual folder name"
               />
               <button
                 type="button"
                 className="btn btn-icon"
                 aria-label="Create folder"
+                data-testid="create-folder-btn"
                 onClick={() => {
                   createFolder(newFolderName);
                   setNewFolderName('');
@@ -488,6 +512,12 @@ export const WorkbenchPage: React.FC = () => {
                 placeholder="New playlist title…"
                 value={newPlaylistName}
                 onChange={(e) => setNewPlaylistName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newPlaylistName.trim()) {
+                    e.preventDefault();
+                    handleCreatePlaylist();
+                  }
+                }}
                 aria-label="New playlist title"
               />
               <button
@@ -507,6 +537,13 @@ export const WorkbenchPage: React.FC = () => {
               const health = analytics.playlistHealth.find((h) => h.playlistId === pl.id);
               const isSelected = selectedPlaylist?.id === pl.id;
               const isPinned = pinnedPlaylistIds.includes(pl.id);
+              const selectThisPlaylist = () => {
+                setSelectedPlaylistId(pl.id);
+                if (dataMode === 'live' && pl.items.length === 0) {
+                  setLoadingPlId(pl.id);
+                  void loadPlaylistItems(pl.id).finally(() => setLoadingPlId(null));
+                }
+              };
               return (
                 <div
                   key={pl.id}
@@ -515,19 +552,21 @@ export const WorkbenchPage: React.FC = () => {
                     background: isSelected ? 'var(--bg-surface-sunk)' : undefined,
                     borderRadius: 6,
                   }}
-                  onClick={() => {
-                    setSelectedPlaylistId(pl.id);
-                    if (dataMode === 'live' && pl.items.length === 0) {
-                      setLoadingPlId(pl.id);
-                      void loadPlaylistItems(pl.id).finally(() => setLoadingPlId(null));
-                    }
-                  }}
+                  onClick={selectThisPlaylist}
                   data-testid={`playlist-item-${pl.id}`}
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm" style={{ fontWeight: isSelected ? 700 : 500 }}>
+                    <button
+                      type="button"
+                      className="entity-link truncate text-sm"
+                      style={{ maxWidth: '100%', fontWeight: isSelected ? 700 : 500 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectThisPlaylist();
+                      }}
+                    >
                       {pl.name}
-                    </div>
+                    </button>
                     <div className="text-xs muted">
                       {pl.items.length} items · {pl.readOnly ? 'Read-Only' : `Health ${health?.score ?? 100}`}
                     </div>
@@ -546,6 +585,11 @@ export const WorkbenchPage: React.FC = () => {
                 </div>
               );
             })}
+            {visiblePlaylists.length === 0 && (
+              <p className="text-xs muted" style={{ padding: '10px 4px' }}>
+                No playlists in this folder yet. Select a playlist and assign it using the folder chips.
+              </p>
+            )}
           </div>
         </aside>
 
@@ -594,7 +638,10 @@ export const WorkbenchPage: React.FC = () => {
                           type="file"
                           accept="image/jpeg,image/png"
                           className="sr-only"
-                          onChange={(e) => handleUploadCover(e.target.files?.[0] ?? null)}
+                          onChange={(e) => {
+                            handleUploadCover(e.target.files?.[0] ?? null);
+                            e.target.value = '';
+                          }}
                         />
                       </label>
                       <button type="button" className="btn btn-sm btn-danger" onClick={handleDeletePlaylist}>
@@ -611,6 +658,28 @@ export const WorkbenchPage: React.FC = () => {
                   <p className="text-sm">
                     <strong>Read-Only Playlist:</strong> Owned by {selectedPlaylist.ownerName}. Click <strong>Clone</strong> above to create an editable personal copy.
                   </p>
+                </div>
+              )}
+
+              {folders.length > 0 && (
+                <div className="row-wrap" aria-label="Assign playlist to virtual folders">
+                  <span className="text-xs muted">Folders:</span>
+                  {folders.map((folder) => {
+                    const inFolder = folder.playlistIds.includes(selectedPlaylist.id);
+                    return (
+                      <button
+                        key={folder.id}
+                        type="button"
+                        className={`btn btn-sm ${inFolder ? 'btn-ink' : ''}`}
+                        aria-pressed={inFolder}
+                        data-testid={`assign-folder-${folder.id}`}
+                        onClick={() => togglePlaylistInFolder(folder.id, selectedPlaylist.id)}
+                      >
+                        {inFolder ? '✓ ' : '+ '}
+                        {folder.name}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 
@@ -854,61 +923,80 @@ export const WorkbenchPage: React.FC = () => {
                       </button>
                     </div>
                     {dupes.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        data-testid="dedupe-remove-btn"
-                        onClick={() => {
-                          if (dedupeScope === 'liked') {
-                            const uris = dupes.map((d) => d.removeUri);
-                            requestMutation(
-                              {
-                                title: 'Deduplicate Liked Songs',
-                                summary: `Remove ${uris.length} exact/ISRC/fuzzy duplicate tracks.`,
-                                targetName: 'Liked Songs',
-                                warnings: [],
-                                actionType: 'dedupe_liked',
-                                diffs: dupes.map((d) => ({
-                                  op: 'remove',
-                                  label: `${d.title} — ${d.artist}`,
-                                  detail: `[${d.layer.toUpperCase()}] ${d.reason}`,
-                                  uri: d.removeUri,
-                                })),
-                              },
-                              async (backend) => {
-                                await backend.removeTracks(uris);
-                              },
-                            );
-                          } else if (selectedPlaylist && !selectedPlaylist.readOnly) {
-                            const uris = dupes.map((d) => d.removeUri);
-                            const positions = dupes.map((d) => d.removeIndex);
-                            requestMutation(
-                              {
-                                title: `Deduplicate "${selectedPlaylist.name}"`,
-                                summary: `Remove ${positions.length} duplicate entries in-place.`,
-                                targetName: selectedPlaylist.name,
-                                warnings: [],
-                                actionType: 'dedupe_playlist',
-                                diffs: dupes.map((d) => ({
-                                  op: 'remove',
-                                  label: `${d.title} — ${d.artist}`,
-                                  detail: `[${d.layer.toUpperCase()}] #${d.removeIndex + 1} · ${d.reason}`,
-                                  uri: d.removeUri,
-                                })),
-                              },
-                              async (backend) => {
-                                await backend.removePlaylistItems(selectedPlaylist.id, uris, positions);
-                              },
-                            );
-                          }
-                        }}
-                      >
-                        <CopyCheck size={14} />
-                        Remove {dupes.length} Duplicates
-                      </button>
+                      dedupeScope === 'playlist' && selectedPlaylist?.readOnly ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={handleClonePlaylist}
+                          data-testid="dedupe-clone-ro-btn"
+                        >
+                          <Copy size={14} />
+                          Clone to Deduplicate
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          data-testid="dedupe-remove-btn"
+                          onClick={() => {
+                            if (dedupeScope === 'liked') {
+                              const uris = dupes.map((d) => d.removeUri);
+                              requestMutation(
+                                {
+                                  title: 'Deduplicate Liked Songs',
+                                  summary: `Remove ${uris.length} exact/ISRC/fuzzy duplicate tracks.`,
+                                  targetName: 'Liked Songs',
+                                  warnings: [],
+                                  actionType: 'dedupe_liked',
+                                  diffs: dupes.map((d) => ({
+                                    op: 'remove',
+                                    label: `${d.title} — ${d.artist}`,
+                                    detail: `[${d.layer.toUpperCase()}] ${d.reason}`,
+                                    uri: d.removeUri,
+                                  })),
+                                },
+                                async (backend) => {
+                                  await backend.removeTracks(uris);
+                                },
+                              );
+                            } else if (selectedPlaylist && !selectedPlaylist.readOnly) {
+                              const uris = dupes.map((d) => d.removeUri);
+                              const positions = dupes.map((d) => d.removeIndex);
+                              requestMutation(
+                                {
+                                  title: `Deduplicate "${selectedPlaylist.name}"`,
+                                  summary: `Remove ${positions.length} duplicate entries in-place.`,
+                                  targetName: selectedPlaylist.name,
+                                  warnings: [],
+                                  actionType: 'dedupe_playlist',
+                                  diffs: dupes.map((d) => ({
+                                    op: 'remove',
+                                    label: `${d.title} — ${d.artist}`,
+                                    detail: `[${d.layer.toUpperCase()}] #${d.removeIndex + 1} · ${d.reason}`,
+                                    uri: d.removeUri,
+                                  })),
+                                },
+                                async (backend) => {
+                                  await backend.removePlaylistItems(selectedPlaylist.id, uris, positions);
+                                },
+                              );
+                            }
+                          }}
+                        >
+                          <CopyCheck size={14} />
+                          Remove {dupes.length} Duplicates
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
+                {dedupeScope === 'playlist' && selectedPlaylist?.readOnly && (
+                  <div className="callout callout-warn">
+                    <p className="text-xs">
+                      <strong>{selectedPlaylist.name}</strong> is read-only (owned by {selectedPlaylist.ownerName}). Clone it first to edit or remove duplicates.
+                    </p>
+                  </div>
+                )}
                 <div className="data-list">
                   {dupes.map((d, i) => (
                     <div key={i} className="data-row">
@@ -1198,6 +1286,11 @@ export const WorkbenchPage: React.FC = () => {
                     </button>
                   </div>
                 ))}
+                {perfectFits.length === 0 && (
+                  <p className="text-sm muted">
+                    No track recommendations available for this playlist yet. Add a few seed tracks first or pick a playlist with tracks.
+                  </p>
+                )}
               </div>
             </section>
           )}
@@ -1454,6 +1547,7 @@ export const WorkbenchPage: React.FC = () => {
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
+                    disabled={selectedPlaylist.items.length === 0 && comparePlaylist.items.length === 0}
                     onClick={() => {
                       const mergedUris = Array.from(
                         new Set([
@@ -1461,6 +1555,7 @@ export const WorkbenchPage: React.FC = () => {
                           ...comparePlaylist.items.map((i) => i.uri),
                         ]),
                       );
+                      if (mergedUris.length === 0) return;
                       const name = `${selectedPlaylist.name} + ${comparePlaylist.name}`;
                       requestMutation(
                         {
@@ -1554,7 +1649,7 @@ export const WorkbenchPage: React.FC = () => {
                   <select
                     id="bridge-start"
                     className="select"
-                    value={bridgeStartId}
+                    value={effectiveBridgeStartId}
                     onChange={(e) => setBridgeStartId(e.target.value)}
                   >
                     {availableTracks.slice(0, 60).map((t) => (
@@ -1569,7 +1664,7 @@ export const WorkbenchPage: React.FC = () => {
                   <select
                     id="bridge-end"
                     className="select"
-                    value={bridgeEndId}
+                    value={effectiveBridgeEndId}
                     onChange={(e) => setBridgeEndId(e.target.value)}
                   >
                     {availableTracks.slice(0, 60).map((t) => (
@@ -1606,6 +1701,11 @@ export const WorkbenchPage: React.FC = () => {
                     <span className="badge">{step.track.releaseYear}</span>
                   </div>
                 ))}
+                {bridgePath.length === 0 && (
+                  <p className="text-sm muted">
+                    Select two different tracks above to generate a sonic transition path.
+                  </p>
+                )}
               </div>
 
               {bridgePath.length >= 2 && (

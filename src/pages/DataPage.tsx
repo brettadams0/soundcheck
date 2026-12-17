@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -49,6 +49,10 @@ export const DataPage: React.FC = () => {
   const [dragging, setDragging] = useState(false);
   const [clientIdDraft, setClientIdDraft] = useState(auth.clientId);
   const redirectUri = getCanonicalRedirectUri();
+
+  useEffect(() => {
+    setClientIdDraft(auth.clientId);
+  }, [auth.clientId]);
 
   const handleFiles = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -304,7 +308,10 @@ export const DataPage: React.FC = () => {
             role="button"
             tabIndex={0}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click();
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                fileInputRef.current?.click();
+              }
             }}
             data-testid="export-dropzone"
           >
@@ -321,7 +328,10 @@ export const DataPage: React.FC = () => {
               accept=".zip,.json"
               multiple
               className="sr-only"
-              onChange={(e) => handleFiles(e.target.files)}
+              onChange={(e) => {
+                handleFiles(e.target.files);
+                e.target.value = '';
+              }}
               data-testid="export-file-input"
             />
           </div>

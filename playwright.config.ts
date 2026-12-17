@@ -35,7 +35,11 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `VITE_BASE_PATH=${normalizedBase} npm run preview -- --host 127.0.0.1 --port ${PORT}`,
+    command: `npm run preview -- --host 127.0.0.1 --port ${PORT}`,
+    env: {
+      ...process.env,
+      VITE_BASE_PATH: normalizedBase,
+    },
     url: `http://127.0.0.1:${PORT}${normalizedBase}`,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,

@@ -750,6 +750,17 @@
     gap: 4px;
     padding-left: 34px;
   }
+  .history-log-row {
+    gap: var(--space-2);
+    padding: 8px 6px;
+  }
+  .history-log-meta {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .history-skip-badge {
+    display: none;
+  }
 }
 
 /* Route Suspense Fallback */

@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 interface VirtualListProps<T> {
   items: T[];
   rowHeight: number;
   height: number;
   overscan?: number;
+  emptyMessage?: string;
   renderRow: (item: T, index: number) => React.ReactNode;
   getKey: (item: T, index: number) => string;
 }
@@ -15,14 +16,28 @@ export function VirtualList<T>({
   rowHeight,
   height,
   overscan = 6,
+  emptyMessage = 'No matching events.',
   renderRow,
   getKey,
 }: VirtualListProps<T>) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
+
+  // Clamp/reset scroll position whenever the list shrinks (e.g., search/filter applied after scrolling down)
+  useEffect(() => {
+    const maxScroll = Math.max(0, items.length * rowHeight - height);
+    if (scrollTop > maxScroll) {
+      setScrollTop(0);
+      if (containerRef.current) {
+        containerRef.current.scrollTop = 0;
+      }
+    }
+  }, [items.length, rowHeight, height, scrollTop]);
 
   const { startIndex, visibleItems, totalHeight, offsetY } = useMemo(() => {
     const totalH = items.length * rowHeight;
-    const start = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
+    const clampedTop = Math.min(scrollTop, Math.max(0, totalH - height));
+    const start = Math.max(0, Math.floor(clampedTop / rowHeight) - overscan);
     const visibleCount = Math.ceil(height / rowHeight) + overscan * 2;
     const end = Math.min(items.length, start + visibleCount);
     return {
@@ -33,8 +48,22 @@ export function VirtualList<T>({
     };
   }, [items, rowHeight, height, overscan, scrollTop]);
 
+  if (items.length === 0) {
+    return (
+      <div
+        className="callout"
+        role="region"
+        aria-label="Virtualized listening log"
+        style={{ justifyContent: 'center', padding: '28px 16px' }}
+      >
+        <span className="text-sm muted">{emptyMessage}</span>
+      </div>
+    );
+  }
+
   return (
     <div
+      ref={containerRef}
       style={{ height, overflowY: 'auto', position: 'relative' }}
       onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
       role="region"

@@ -1,12 +1,16 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { History, RotateCcw, X } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import { formatShortDate } from '../utils/format';
 import { useEscapeKey } from '../utils/useEscapeKey';
+import { useDialogFocus } from '../utils/useDialogFocus';
 
 export const ActionHistoryDrawer: React.FC = () => {
-  const { historyOpen, setHistoryOpen, actionHistory, undoAction } = useSoundcheck();
-  useEscapeKey(historyOpen, () => setHistoryOpen(false));
+  const { historyOpen, setHistoryOpen, actionHistory, undoAction, pendingMutation, activeWizardId } = useSoundcheck();
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const isTopOverlay = historyOpen && !pendingMutation && !activeWizardId;
+  useEscapeKey(isTopOverlay, () => setHistoryOpen(false));
+  useDialogFocus(historyOpen, panelRef);
   if (!historyOpen) return null;
 
   return (
@@ -20,7 +24,7 @@ export const ActionHistoryDrawer: React.FC = () => {
         if (e.target === e.currentTarget) setHistoryOpen(false);
       }}
     >
-      <div className="drawer-panel">
+      <div ref={panelRef} tabIndex={-1} className="drawer-panel">
         <div className="drawer-header">
           <div>
             <div className="section-label">Restore Snapshots</div>

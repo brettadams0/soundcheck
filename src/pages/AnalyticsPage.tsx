@@ -23,6 +23,7 @@ import { AnimatedNumber } from '../components/AnimatedNumber';
 import { HealthRing } from '../components/HealthRing';
 import { EraCompareCard } from '../components/EraCompareCard';
 import { formatDurationMs, formatMinutesHuman, formatNumber, formatShortDate } from '../utils/format';
+import { onKeyboardActivate } from '../utils/keyboard';
 
 type RankingTab = 'tracks' | 'artists' | 'albums' | 'genres' | 'shows' | 'episodes';
 
@@ -30,6 +31,7 @@ export const AnalyticsPage: React.FC = () => {
   const {
     analytics,
     streams,
+    library,
     dataMode,
     hasExportVault,
     liveAnalyticsScope,
@@ -95,8 +97,26 @@ export const AnalyticsPage: React.FC = () => {
         { key: 'all', label: 'All time' },
       ];
 
+  const durationByUri = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const tr of library.likedTracks) map.set(tr.uri, tr.durationMs);
+    for (const ep of library.savedEpisodes) map.set(ep.uri, ep.durationMs);
+    for (const pl of library.playlists) {
+      for (const item of pl.items) {
+        if (item.track) map.set(item.uri, item.track.durationMs);
+        else if (item.episode) map.set(item.uri, item.episode.durationMs);
+      }
+    }
+    return map;
+  }, [library]);
+
+  const savableRankingUris = useMemo(
+    () => activeRankings.filter((r) => r.uri.startsWith('spotify:track:') || r.uri.startsWith('spotify:episode:')),
+    [activeRankings],
+  );
+
   const handleSaveTopAsPlaylist = () => {
-    const uriItems = activeRankings.filter((r) => r.uri.startsWith('spotify:track:') || r.uri.startsWith('spotify:episode:'));
+    const uriItems = savableRankingUris;
     if (uriItems.length === 0) return;
     const plName = `Top ${rankingTab === 'episodes' ? 'Episodes' : 'Tracks'} (${dateRange.toUpperCase()})`;
     requestMutation(
@@ -331,6 +351,7 @@ export const AnalyticsPage: React.FC = () => {
                 type="button"
                 className="btn btn-sm btn-primary"
                 onClick={handleSaveTopAsPlaylist}
+                disabled={savableRankingUris.length === 0}
                 data-testid="save-top-playlist-btn"
               >
                 <ListPlus size={14} />
@@ -368,7 +389,17 @@ export const AnalyticsPage: React.FC = () => {
                   size={40}
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate" style={{ fontWeight: 600 }}>{item.name}</div>
+                  <button
+                    type="button"
+                    className="entity-link truncate"
+                    style={{ maxWidth: '100%' }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openEntity({ type: item.entityType, id: item.id });
+                    }}
+                  >
+                    {item.name}
+                  </button>
                   <div className="truncate text-xs muted">{item.subtitle}</div>
                 </div>
               </div>
@@ -387,7 +418,7 @@ export const AnalyticsPage: React.FC = () => {
                         title: item.name,
                         subtitle: item.subtitle,
                         type: rankingTab === 'episodes' ? 'episode' : 'track',
-                        durationMs: 210_000,
+                        durationMs: durationByUri.get(item.uri) ?? 210_000,
                         spotifyUrl: item.uri.startsWith('spotify:track:')
                           ? `https://open.spotify.com/track/${item.id}`
                           : item.uri.startsWith('spotify:episode:')
@@ -412,6 +443,12 @@ export const AnalyticsPage: React.FC = () => {
               </div>
             </div>
           ))}
+          {activeRankings.length === 0 && (
+            <p className="text-sm muted" style={{ padding: '12px 4px' }} data-testid="rankings-empty-state">
+              No {rankingTab} matched the current date range and content filter ({contentFilter}).
+              {contentFilter !== 'all' ? ' Switch the content filter to All to view everything.' : ''}
+            </p>
+          )}
         </div>
       </section>
 
@@ -510,7 +547,10 @@ export const AnalyticsPage: React.FC = () => {
               <div
                 key={row.track.id}
                 className="data-row interactive"
+                role="button"
+                tabIndex={0}
                 onClick={() => openEntity({ type: 'track', id: row.track.id })}
+                onKeyDown={onKeyboardActivate(() => openEntity({ type: 'track', id: row.track.id }))}
               >
                 <div className="row min-w-0">
                   <SleeveArt seed={row.track.id} label={row.track.name} imageUrl={row.track.imageUrl} size={34} />
@@ -546,7 +586,10 @@ export const AnalyticsPage: React.FC = () => {
               <div
                 key={fo.artistName}
                 className="data-row interactive"
+                role="button"
+                tabIndex={0}
                 onClick={() => openEntity({ type: 'artist', id: fo.artistId })}
+                onKeyDown={onKeyboardActivate(() => openEntity({ type: 'artist', id: fo.artistId }))}
               >
                 <div className="min-w-0">
                   <div className="truncate" style={{ fontWeight: 600 }}>{fo.artistName}</div>
@@ -646,7 +689,10 @@ export const AnalyticsPage: React.FC = () => {
               key={pl.playlistId}
               className="card card-compact stack-sm"
               style={{ cursor: 'pointer' }}
+              role="button"
+              tabIndex={0}
               onClick={() => openEntity({ type: 'playlist', id: pl.playlistId })}
+              onKeyDown={onKeyboardActivate(() => openEntity({ type: 'playlist', id: pl.playlistId }))}
             >
               <div className="row-between">
                 <div className="min-w-0">
@@ -709,9 +755,14 @@ export const AnalyticsPage: React.FC = () => {
           items={filteredHistory}
           rowHeight={52}
           height={340}
+          emptyMessage={
+            historyQuery.trim()
+              ? `No listening events matched "${historyQuery.trim()}".`
+              : 'No listening events in this filter.'
+          }
           getKey={(ev) => ev.id}
           renderRow={(ev) => (
-            <div className="data-row" style={{ height: 52 }}>
+            <div className="data-row history-log-row" style={{ height: 52 }}>
               <div className="row min-w-0 flex-1">
                 <span className={`badge ${ev.contentType === 'podcast' ? 'badge-podcast' : 'badge-music'}`}>
                   {ev.contentType === 'podcast' ? 'POD' : 'MUS'}
@@ -726,8 +777,8 @@ export const AnalyticsPage: React.FC = () => {
                   </div>
                 </div>
               </div>
-              <div className="row">
-                {ev.skipped && <span className="badge badge-danger">Skipped</span>}
+              <div className="row history-log-meta">
+                {ev.skipped && <span className="badge badge-danger history-skip-badge">Skipped</span>}
                 <span className="font-mono text-xs muted">{formatDurationMs(ev.msPlayed)}</span>
                 <span className="font-mono text-xs muted">{formatShortDate(ev.ts)}</span>
               </div>

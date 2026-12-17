@@ -20,22 +20,57 @@ export function encodeTasteCode(payload: TasteCodePayload): string {
   return `${PREFIX}${toBase64Url(JSON.stringify(payload))}`;
 }
 
+function isStringArray(val: unknown): val is string[] {
+  return Array.isArray(val) && val.every((item) => typeof item === 'string');
+}
+
 export function decodeTasteCode(raw: string): TasteCodePayload | null {
   const trimmed = raw.trim();
   if (!trimmed.startsWith(PREFIX)) return null;
   try {
-    const parsed = JSON.parse(fromBase64Url(trimmed.slice(PREFIX.length))) as Partial<TasteCodePayload>;
+    const parsed = JSON.parse(fromBase64Url(trimmed.slice(PREFIX.length))) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return null;
     if (
       parsed.v !== 1 ||
       typeof parsed.name !== 'string' ||
-      !Array.isArray(parsed.topArtists) ||
-      !Array.isArray(parsed.topGenres) ||
+      !parsed.name.trim() ||
+      !isStringArray(parsed.topArtists) ||
+      !isStringArray(parsed.topGenres) ||
       !Array.isArray(parsed.sonic) ||
-      parsed.sonic.length !== 6
+      parsed.sonic.length !== 6 ||
+      !parsed.sonic.every((n) => typeof n === 'number' && Number.isFinite(n))
     ) {
       return null;
     }
-    return parsed as TasteCodePayload;
+    if (parsed.topShows !== undefined && !isStringArray(parsed.topShows)) {
+      return null;
+    }
+    const clampedSonic = parsed.sonic.map((n) => Math.max(0, Math.min(100, Math.round(n)))) as [
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+    ];
+    return {
+      v: 1,
+      name: parsed.name.trim(),
+      chronotype: typeof parsed.chronotype === 'string' ? parsed.chronotype : 'Listener',
+      persona: typeof parsed.persona === 'string' ? parsed.persona : 'Music Listener',
+      musicSharePct:
+        typeof parsed.musicSharePct === 'number' && Number.isFinite(parsed.musicSharePct)
+          ? Math.max(0, Math.min(100, Math.round(parsed.musicSharePct)))
+          : 80,
+      obscurityScore:
+        typeof parsed.obscurityScore === 'number' && Number.isFinite(parsed.obscurityScore)
+          ? Math.max(0, Math.min(100, Math.round(parsed.obscurityScore)))
+          : 50,
+      topArtists: parsed.topArtists,
+      topGenres: parsed.topGenres,
+      topShows: parsed.topShows ?? [],
+      sonic: clampedSonic,
+    };
   } catch {
     return null;
   }
