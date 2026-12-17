@@ -543,6 +543,42 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     expect(errors).toEqual([]);
   });
 
+  test('renders Share 1:1 Iceberg card without truncating or overflowing artist names', async ({ page }) => {
+    await page.goto('#/share');
+    await page.getByTestId('share-tpl-iceberg').click();
+    await page.getByRole('button', { name: '1:1', exact: true }).click();
+    await page.evaluate(() => document.fonts.ready);
+
+    const check = await page.evaluate(() => {
+      const svg = document.querySelector('[data-testid="share-preview-svg"] svg') as SVGSVGElement;
+      const shelfRects = Array.from(svg.querySelectorAll('rect')).slice(1);
+      const artistTexts = Array.from(svg.querySelectorAll('text[data-iceberg-artists]')) as SVGTextElement[];
+      return artistTexts.map((el) => {
+        const tierIdx = Number(el.getAttribute('data-iceberg-artists'));
+        const rect = shelfRects[tierIdx]!;
+        const rectX = parseFloat(rect.getAttribute('x') ?? '0');
+        const rectY = parseFloat(rect.getAttribute('y') ?? '0');
+        const rectW = parseFloat(rect.getAttribute('width') ?? '0');
+        const rectH = parseFloat(rect.getAttribute('height') ?? '0');
+        const bbox = el.getBBox();
+        return {
+          tierIdx,
+          text: el.textContent ?? '',
+          hasEllipsis: (el.textContent ?? '').includes('…'),
+          overflowRightPx: bbox.x + bbox.width - (rectX + rectW - 8),
+          overflowBottomPx: bbox.y + bbox.height - (rectY + rectH),
+        };
+      });
+    });
+
+    expect(check.length).toBeGreaterThanOrEqual(6);
+    for (const row of check) {
+      expect(row.hasEllipsis, `Truncated artist text in tier ${row.tierIdx}: ${row.text}`).toBe(false);
+      expect(row.overflowRightPx, `Right overflow in tier ${row.tierIdx}: ${row.text}`).toBeLessThanOrEqual(0);
+      expect(row.overflowBottomPx, `Bottom overflow in tier ${row.tierIdx}: ${row.text}`).toBeLessThanOrEqual(0);
+    }
+  });
+
   test('keeps header controls within bounds when Spotify sign-in is shown and prevents Guided Wizard pill/footer clipping', async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem('soundcheck_byo_client_id', 'test_header_layout_client_id');
