@@ -81,8 +81,12 @@ export const HomePage: React.FC = () => {
     refreshLiveSync,
     isSyncingLive,
     livePlayback,
+    liveAnalyticsScope,
+    liveAnalyticsData,
     startAudition,
   } = useSoundcheck();
+
+  const isLiveApiOnly = dataMode === 'live' && liveAnalyticsScope === 'live_api';
 
   const avgHealth =
     analytics.playlistHealth.length > 0
@@ -237,13 +241,28 @@ export const HomePage: React.FC = () => {
         <div className="kpi-tile">
           <span className="section-label">Music / Podcasts</span>
           <span className="kpi-value">
-            <AnimatedNumber value={analytics.musicSharePct} format={(n) => `${Math.round(n)}%`} /> /{' '}
-            <AnimatedNumber value={analytics.podcastSharePct} format={(n) => `${Math.round(n)}%`} />
+            {isLiveApiOnly && analytics.podcastMinutes === 0 ? (
+              'Music only'
+            ) : (
+              <>
+                <AnimatedNumber value={analytics.musicSharePct} format={(n) => `${Math.round(n)}%`} /> /{' '}
+                <AnimatedNumber value={analytics.podcastSharePct} format={(n) => `${Math.round(n)}%`} />
+              </>
+            )}
           </span>
           <div className="split-bar" aria-label={`Music ${analytics.musicSharePct} percent, Podcasts ${analytics.podcastSharePct} percent`}>
             <div className="split-bar-music" style={{ width: `${analytics.musicSharePct}%` }} />
             <div className="split-bar-podcast" style={{ width: `${analytics.podcastSharePct}%` }} />
           </div>
+          {isLiveApiOnly && (
+            <span className="kpi-meta" data-testid="home-podcast-api-note">
+              {analytics.podcastMinutes === 0
+                ? library.followedShows.length > 0
+                  ? `${library.followedShows.length} followed shows · Spotify API has no play history`
+                  : 'Spotify API returns music history only · export ZIP for podcasts'
+                : 'Podcast time from episode resume progress'}
+            </span>
+          )}
         </div>
         <div className="kpi-tile">
           <span className="section-label">Library health</span>
@@ -359,7 +378,13 @@ export const HomePage: React.FC = () => {
           <div className="card-header" style={{ marginBottom: 0 }}>
             <div>
               <h2 className="card-title">Top podcasts</h2>
-              <p className="card-subtitle">Shows logged alongside your music</p>
+              <p className="card-subtitle">
+                {isLiveApiOnly
+                  ? analytics.topShows.length > 0
+                    ? 'Tracked from episode resume progress (Spotify API has no play history)'
+                    : 'Spotify’s live API does not expose podcast play history'
+                  : 'Shows logged alongside your music'}
+              </p>
             </div>
             <button type="button" className="btn btn-sm btn-podcast" onClick={() => navigate('/podcasts')}>
               Podcast tools
@@ -394,9 +419,47 @@ export const HomePage: React.FC = () => {
                 </span>
               </div>
             ))}
-            {analytics.topShows.length === 0 && (
-              <p className="text-sm muted">
-                No podcast listening logged yet. Saved episodes with resume progress appear here automatically.
+            {analytics.topShows.length === 0 && isLiveApiOnly && library.followedShows.length > 0 && (
+              <>
+                {library.followedShows.slice(0, 5).map((show, idx) => (
+                  <div
+                    key={show.id}
+                    className="data-row interactive"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => openEntity({ type: 'show', id: show.id })}
+                    onKeyDown={onKeyboardActivate(() => openEntity({ type: 'show', id: show.id }))}
+                  >
+                    <div className="row min-w-0">
+                      <span className="rank-num">{idx + 1}</span>
+                      <SleeveArt
+                        seed={show.id}
+                        label={show.name}
+                        imageUrl={show.imageUrl}
+                        kind="podcast"
+                        size={40}
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate" style={{ fontWeight: 600 }}>{show.name}</div>
+                        <div className="truncate text-xs muted">{show.publisher}</div>
+                      </div>
+                    </div>
+                    <span className="badge badge-podcast" style={{ flexShrink: 0 }}>Followed</span>
+                  </div>
+                ))}
+                <p className="text-xs muted" data-testid="home-top-podcasts-live-note">
+                  Spotify’s Web API only returns music plays in recently-played and top charts.{' '}
+                  {liveAnalyticsData?.resumePointsAvailable === false
+                    ? 'Sign out and sign in again to read episode resume progress, or upload a Spotify Export ZIP for full podcast history.'
+                    : 'Upload a Spotify Export ZIP for full podcast play counts and minutes.'}
+                </p>
+              </>
+            )}
+            {analytics.topShows.length === 0 && (!isLiveApiOnly || library.followedShows.length === 0) && (
+              <p className="text-sm muted" data-testid="home-top-podcasts-empty">
+                {isLiveApiOnly
+                  ? 'Spotify’s live Web API does not expose podcast play history (/me/player/recently-played only returns music tracks). Saved or followed-show episodes with resume progress appear here automatically — or upload a Spotify Export ZIP for full podcast history.'
+                  : 'No podcast listening logged yet. Upload a Spotify Export ZIP with podcast history to see your top shows here.'}
               </p>
             )}
           </div>

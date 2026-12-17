@@ -3,10 +3,12 @@ import {
   CheckCircle2,
   Clock,
   Headphones,
+  Info,
   ListPlus,
   Play,
   Sparkles,
   Trash2,
+  Upload,
   UserMinus,
 } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
@@ -19,12 +21,36 @@ import {
 } from '../engines/managementEngine';
 import { SleeveArt } from '../components/SleeveArt';
 import { PodcastCharts } from '../components/charts/PodcastCharts';
-import { formatDurationMs, formatRelativeDays } from '../utils/format';
+import { formatDurationMs, formatMinutesHuman, formatNumber, formatRelativeDays } from '../utils/format';
 
 type PodcastTab = 'sweeper' | 'backlog' | 'commute' | 'shows' | 'recommend';
 
 export const PodcastsPage: React.FC = () => {
-  const { library, streams, analytics, requestMutation, openEntity, startAudition } = useSoundcheck();
+  const {
+    library,
+    streams,
+    analytics,
+    dataMode,
+    hasExportVault,
+    liveAnalyticsScope,
+    setLiveAnalyticsScope,
+    liveAnalyticsData,
+    requestMutation,
+    openEntity,
+    startAudition,
+    navigate,
+  } = useSoundcheck();
+
+  const isLiveApiOnly = dataMode === 'live' && liveAnalyticsScope === 'live_api';
+  const podcastPlaysCount = analytics.podcastAnalytics.completionFunnel[0]?.count ?? 0;
+  const missingResumeScope = isLiveApiOnly && liveAnalyticsData?.resumePointsAvailable === false;
+  const livePodcastNote = isLiveApiOnly
+    ? podcastPlaysCount > 0
+      ? 'Live mode reflects episode resume_point progress from your saved episodes and followed shows — Spotify’s Web API does not expose full podcast play history or repeat listens.'
+      : missingResumeScope
+        ? 'Spotify’s live API does not expose podcast play history, and this session did not receive episode resume_point progress yet. Sign out and sign in again to grant playback-position access, or upload a Spotify Export ZIP for full history.'
+        : 'Spotify’s live Web API does not provide podcast play history (/me/player/recently-played only returns music tracks). Upload a Spotify Export ZIP to track full podcast plays, minutes, and shows.'
+    : undefined;
 
   const [tab, setTab] = useState<PodcastTab>('sweeper');
   const [bucketFilter, setBucketFilter] = useState<'all' | 'finished' | 'abandoned' | 'stale' | 'inProgress' | 'unplayed'>('all');
@@ -163,7 +189,87 @@ export const PodcastsPage: React.FC = () => {
         </div>
       </header>
 
-      <PodcastCharts podcast={analytics.podcastAnalytics} />
+      {isLiveApiOnly && (
+        <div className="callout row-between row-wrap" data-testid="live-podcast-notice">
+          <div className="row min-w-0" style={{ flex: '1 1 260px', alignItems: 'flex-start', gap: 10 }}>
+            <Info size={16} style={{ flexShrink: 0, marginTop: 2, color: 'var(--accent-podcast)' }} />
+            <div className="stack-sm" style={{ gap: 2 }}>
+              <strong className="text-sm">
+                {podcastPlaysCount > 0
+                  ? 'Live Spotify mode: podcast stats come from episode resume progress'
+                  : 'Spotify’s live Web API does not provide podcast play history'}
+              </strong>
+              <span className="text-xs muted">{livePodcastNote}</span>
+            </div>
+          </div>
+          <div className="row-wrap">
+            {hasExportVault ? (
+              <button
+                type="button"
+                className="btn btn-sm btn-podcast"
+                onClick={() => void setLiveAnalyticsScope('hybrid_export')}
+              >
+                Use Export History
+              </button>
+            ) : (
+              <button type="button" className="btn btn-sm" onClick={() => navigate('/data')}>
+                <Upload size={13} />
+                Upload Export ZIP
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <section className="grid-4" aria-label="Podcast overview metrics" data-testid="podcast-kpi-strip">
+        <div className="kpi-tile">
+          <span className="section-label">Podcast listening</span>
+          <span className="kpi-value" style={{ color: 'var(--accent-podcast)' }}>
+            {isLiveApiOnly && podcastPlaysCount === 0 ? 'Not in API' : formatMinutesHuman(analytics.podcastMinutes)}
+          </span>
+          <span className="kpi-meta">
+            {isLiveApiOnly
+              ? podcastPlaysCount > 0
+                ? `${formatNumber(podcastPlaysCount)} episodes with resume progress`
+                : 'Export ZIP needed for play time'
+              : `${formatNumber(podcastPlaysCount)} plays logged`}
+          </span>
+        </div>
+        <div className="kpi-tile">
+          <span className="section-label">Shows</span>
+          <span className="kpi-value">
+            {formatNumber(Math.max(analytics.uniqueShows, library.followedShows.length))}
+          </span>
+          <span className="kpi-meta">
+            {library.followedShows.length} followed · {analytics.uniqueShows} with plays
+          </span>
+        </div>
+        <div className="kpi-tile">
+          <span className="section-label">Saved episodes</span>
+          <span className="kpi-value">{formatNumber(library.savedEpisodes.length)}</span>
+          <span className="kpi-meta">
+            {buckets.finished.length} finished · {buckets.inProgress.length} in progress
+          </span>
+        </div>
+        <div className="kpi-tile">
+          <span className="section-label">Top show</span>
+          <span
+            className="kpi-value truncate"
+            style={{ fontSize: '1.05rem', fontFamily: 'var(--font-sans)', fontWeight: 600 }}
+          >
+            {analytics.topShows[0]?.name ?? (library.followedShows[0]?.name ?? '—')}
+          </span>
+          <span className="kpi-meta">
+            {analytics.topShows[0]
+              ? `${formatMinutesHuman(analytics.topShows[0].minutes)} · ${analytics.topShows[0].streams} plays`
+              : library.followedShows[0]
+                ? 'Followed show (no API play history)'
+                : 'No podcast shows yet'}
+          </span>
+        </div>
+      </section>
+
+      <PodcastCharts podcast={analytics.podcastAnalytics} liveApiNote={livePodcastNote} />
 
       {tab === 'sweeper' && (
         <section className="card stack-md">

@@ -36,6 +36,7 @@ export const AnalyticsPage: React.FC = () => {
     hasExportVault,
     liveAnalyticsScope,
     setLiveAnalyticsScope,
+    liveAnalyticsData,
     dateRange,
     setDateRange,
     contentFilter,
@@ -52,6 +53,14 @@ export const AnalyticsPage: React.FC = () => {
   const [historyType, setHistoryType] = useState<'all' | 'music' | 'podcast'>('all');
 
   const isLiveApiOnly = dataMode === 'live' && liveAnalyticsScope === 'live_api';
+  const livePodcastPlayCount = analytics.podcastAnalytics.completionFunnel[0]?.count ?? 0;
+  const livePodcastNote = isLiveApiOnly
+    ? livePodcastPlayCount > 0
+      ? 'Live podcast metrics are derived from episode resume_point progress on saved episodes and followed shows — Spotify’s API does not expose full podcast play history.'
+      : liveAnalyticsData?.resumePointsAvailable === false
+        ? 'Spotify’s live API does not expose podcast play history, and this session lacks playback-position access. Sign out and sign in again to include episode resume progress, or upload a Spotify Export ZIP.'
+        : 'Spotify’s live Web API (/me/player/recently-played and /me/top/*) only returns music tracks, not podcast play history. Upload a Spotify Export ZIP to track full podcast plays, minutes, and shows.'
+    : undefined;
 
   const activeRankings = useMemo(() => {
     const raw =
@@ -221,8 +230,8 @@ export const AnalyticsPage: React.FC = () => {
             </strong>
             <span className="text-xs muted">
               {liveAnalyticsScope === 'hybrid_export'
-                ? 'Using your local Extended Streaming History for exact multi-year skip rates and calendar heatmaps.'
-                : 'Spotify’s live API exposes top charts and your last 50 plays. Drop an optional Spotify Export ZIP to unlock multi-year exact skip history and heatmaps.'}
+                ? 'Using your local Extended Streaming History for exact multi-year music & podcast plays, skip rates, and calendar heatmaps.'
+                : 'Spotify’s live API returns music top charts and your last 50 music plays (no podcast play history — live podcast stats reflect episode resume progress only). Drop an optional Spotify Export ZIP for full multi-year music and podcast history.'}
             </span>
           </div>
           <div className="row-wrap">
@@ -265,15 +274,25 @@ export const AnalyticsPage: React.FC = () => {
         <div className="kpi-tile">
           <span className="section-label">Music / Podcasts</span>
           <span className="kpi-value">
-            <AnimatedNumber value={analytics.musicSharePct} format={(n) => `${Math.round(n)}%`} /> /{' '}
-            <AnimatedNumber value={analytics.podcastSharePct} format={(n) => `${Math.round(n)}%`} />
+            {isLiveApiOnly && analytics.podcastMinutes === 0 ? (
+              'Music only'
+            ) : (
+              <>
+                <AnimatedNumber value={analytics.musicSharePct} format={(n) => `${Math.round(n)}%`} /> /{' '}
+                <AnimatedNumber value={analytics.podcastSharePct} format={(n) => `${Math.round(n)}%`} />
+              </>
+            )}
           </span>
           <div className="split-bar">
             <div className="split-bar-music" style={{ width: `${analytics.musicSharePct}%` }} />
             <div className="split-bar-podcast" style={{ width: `${analytics.podcastSharePct}%` }} />
           </div>
           <span className="kpi-meta">
-            {formatMinutesHuman(analytics.musicMinutes)} music · {formatMinutesHuman(analytics.podcastMinutes)} podcasts
+            {isLiveApiOnly && analytics.podcastMinutes === 0
+              ? `${formatMinutesHuman(analytics.musicMinutes)} music · Live API has no podcast play history`
+              : isLiveApiOnly
+                ? `${formatMinutesHuman(analytics.musicMinutes)} music · ${formatMinutesHuman(analytics.podcastMinutes)} podcasts (resume progress)`
+                : `${formatMinutesHuman(analytics.musicMinutes)} music · ${formatMinutesHuman(analytics.podcastMinutes)} podcasts`}
           </span>
         </div>
         <div className="kpi-tile">
@@ -282,7 +301,10 @@ export const AnalyticsPage: React.FC = () => {
             <AnimatedNumber value={analytics.uniqueArtists} format={(n) => `${Math.round(n)} artists`} />
           </span>
           <span className="kpi-meta">
-            {analytics.uniqueTracks} tracks · {analytics.uniqueShows} shows
+            {analytics.uniqueTracks} tracks ·{' '}
+            {isLiveApiOnly && analytics.uniqueShows === 0 && library.followedShows.length > 0
+              ? `${library.followedShows.length} followed shows`
+              : `${analytics.uniqueShows} shows`}
           </span>
         </div>
         <div className="kpi-tile">
@@ -445,8 +467,14 @@ export const AnalyticsPage: React.FC = () => {
           ))}
           {activeRankings.length === 0 && (
             <p className="text-sm muted" style={{ padding: '12px 4px' }} data-testid="rankings-empty-state">
-              No {rankingTab} matched the current date range and content filter ({contentFilter}).
-              {contentFilter !== 'all' ? ' Switch the content filter to All to view everything.' : ''}
+              {isLiveApiOnly && (rankingTab === 'shows' || rankingTab === 'episodes') && contentFilter !== 'music' ? (
+                livePodcastNote
+              ) : (
+                <>
+                  No {rankingTab} matched the current date range and content filter ({contentFilter}).
+                  {contentFilter !== 'all' ? ' Switch the content filter to All to view everything.' : ''}
+                </>
+              )}
             </p>
           )}
         </div>
@@ -670,7 +698,7 @@ export const AnalyticsPage: React.FC = () => {
             Follow-through funnel, sweet-spot episode length, and time to clear saved episodes.
           </p>
         </div>
-        <PodcastCharts podcast={analytics.podcastAnalytics} />
+        <PodcastCharts podcast={analytics.podcastAnalytics} liveApiNote={livePodcastNote} />
       </section>
 
       {/* Playlist Health */}
