@@ -160,4 +160,61 @@ describe('Soundcheck Core Engines & DemoLocalBackend', () => {
       expect(svg).toContain('</svg>');
     }
   });
+
+  it('renders Iceberg share cards across 1:1, 4:5, and 9:16 without truncating artist names', () => {
+    const demo = buildDemoDataset();
+    const analytics = computeAnalytics(demo.streams, demo.library, 'all', 'all');
+    const persona = buildAudioPersona(analytics, demo.profile);
+
+    for (const aspect of ['1:1', '4:5', '9:16'] as const) {
+      const svg = renderShareSvg(analytics, persona, {
+        template: 'iceberg',
+        theme: 'paper',
+        aspect,
+        gridSize: 3,
+        displayName: 'Brett',
+      });
+
+      expect(svg).not.toContain('…');
+      for (const tier of analytics.iceberg) {
+        for (const artist of tier.artists.slice(0, 5)) {
+          const escaped = artist.name
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+          expect(svg, `Missing full artist "${artist.name}" on Iceberg ${aspect}`).toContain(escaped);
+        }
+      }
+    }
+
+    // Long artist names wrap cleanly and use "+N more" rather than chopping names mid-word
+    const longTierAnalytics = {
+      ...analytics,
+      iceberg: analytics.iceberg.map((tier, idx) =>
+        idx === 0
+          ? {
+              ...tier,
+              artists: [
+                { id: 'a1', name: 'King Gizzard & The Lizard Wizard', obscurity: 20, minutes: 100 },
+                { id: 'a2', name: 'Godspeed You! Black Emperor', obscurity: 25, minutes: 90 },
+                { id: 'a3', name: 'The Velvet Underground & Nico', obscurity: 28, minutes: 80 },
+                { id: 'a4', name: 'Sufjan Stevens & Angelo De Augustine', obscurity: 30, minutes: 70 },
+                { id: 'a5', name: 'A Tribe Called Quest', obscurity: 32, minutes: 60 },
+              ],
+            }
+          : tier,
+      ),
+    };
+    const longSvg = renderShareSvg(longTierAnalytics, persona, {
+      template: 'iceberg',
+      theme: 'tape',
+      aspect: '1:1',
+      gridSize: 3,
+      displayName: 'Brett',
+    });
+    expect(longSvg).not.toContain('…');
+    expect(longSvg).toContain('King Gizzard &amp; The Lizard Wizard');
+    expect(longSvg).toContain('Godspeed You! Black Emperor');
+  });
 });
