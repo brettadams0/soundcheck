@@ -95,6 +95,8 @@ export interface Episode {
   addedAt?: string;
   durationMs: number;
   resumePoint: ResumePoint;
+  /** True when the live Spotify API response included a resume_point object (requires user-read-playback-position). */
+  hasResumePoint?: boolean;
   saved: boolean;
   imageUrl?: string;
   spotifyUrl: string;
@@ -268,13 +270,18 @@ export type LiveTopRange = 'short_term' | 'medium_term' | 'long_term';
 
 export interface LiveRecentPlay {
   playedAt: string;
-  track: Track;
+  track?: Track;
+  episode?: Episode;
 }
 
 export interface LiveAnalyticsData {
   recentlyPlayed: LiveRecentPlay[];
   topTracks: Record<LiveTopRange, Track[]>;
   topArtists: Record<LiveTopRange, Artist[]>;
+  /** Recent episodes fetched from followed shows (/v1/shows/{id}/episodes) to inspect resume_point progress. */
+  showEpisodes?: Episode[];
+  /** Whether Spotify included resume_point objects on fetched live episodes (false indicates missing user-read-playback-position scope). */
+  resumePointsAvailable?: boolean;
   fetchedAt: string;
 }
 
