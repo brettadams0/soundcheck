@@ -578,4 +578,69 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
       expect(row.overflowBottomPx, `Bottom overflow in tier ${row.tierIdx}: ${row.text}`).toBeLessThanOrEqual(0);
     }
   });
+
+  test('keeps header controls within bounds when Spotify sign-in is shown and prevents Guided Wizard pill/footer clipping', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('soundcheck_byo_client_id', 'test_header_layout_client_id');
+    });
+
+    await page.goto('#/');
+    await expect(page.getByTestId('header-signin-btn')).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+
+    // Theme toggle must stay strictly inside both the header container and the document viewport
+    const headerBounds = await page.evaluate(() => {
+      const inner = document.querySelector('.top-header-inner')!;
+      const toggle = document.querySelector('[data-testid="theme-toggle-btn"]')!;
+      const innerRect = inner.getBoundingClientRect();
+      const toggleRect = toggle.getBoundingClientRect();
+      return {
+        docClientWidth: document.documentElement.clientWidth,
+        innerScrollWidth: inner.scrollWidth,
+        innerClientWidth: inner.clientWidth,
+        innerRight: innerRect.right,
+        toggleLeft: toggleRect.left,
+        toggleRight: toggleRect.right,
+      };
+    });
+    expect(headerBounds.innerScrollWidth).toBeLessThanOrEqual(headerBounds.innerClientWidth + 1);
+    expect(headerBounds.toggleRight).toBeLessThanOrEqual(headerBounds.innerRight + 1);
+    expect(headerBounds.toggleRight).toBeLessThanOrEqual(headerBounds.docClientWidth);
+    expect(headerBounds.toggleLeft).toBeGreaterThanOrEqual(0);
+
+    // Guided Wizard: step pills must have equal heights and Step 3 footer buttons must stay inside modal bounds
+    await page.getByTestId('wizard-launch-deduplicate').click();
+    await expect(page.getByTestId('guided-wizard-modal')).toBeVisible();
+
+    const pillHeights = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('.wizard-step-pill')).map((el) => el.getBoundingClientRect().height),
+    );
+    expect(pillHeights).toHaveLength(3);
+    expect(Math.max(...pillHeights) - Math.min(...pillHeights)).toBeLessThanOrEqual(1);
+
+    await page.getByTestId('wizard-next-btn').click();
+    await page.getByTestId('wizard-next-btn').click();
+
+    const footerBounds = await page.evaluate(() => {
+      const panel = document.querySelector('.modal-panel')!.getBoundingClientRect();
+      const footer = document.querySelector('.modal-footer')!;
+      const buttons = Array.from(footer.querySelectorAll('button')).map((btn) => {
+        const r = btn.getBoundingClientRect();
+        return { text: btn.textContent?.trim() ?? '', left: r.left, right: r.right };
+      });
+      return {
+        panelLeft: panel.left,
+        panelRight: panel.right,
+        footerScrollWidth: footer.scrollWidth,
+        footerClientWidth: footer.clientWidth,
+        buttons,
+      };
+    });
+    expect(footerBounds.buttons).toHaveLength(3);
+    expect(footerBounds.footerScrollWidth).toBeLessThanOrEqual(footerBounds.footerClientWidth + 1);
+    for (const btn of footerBounds.buttons) {
+      expect(btn.left, `Button "${btn.text}" clipped off left`).toBeGreaterThanOrEqual(footerBounds.panelLeft - 1);
+      expect(btn.right, `Button "${btn.text}" clipped off right`).toBeLessThanOrEqual(footerBounds.panelRight + 1);
+    }
+  });
 });

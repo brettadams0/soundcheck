@@ -183,10 +183,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     type="button"
                     className="btn btn-sm btn-spotify"
                     onClick={() => void signInWithSpotify()}
+                    aria-label="Sign in with Spotify"
+                    title="Sign in with Spotify"
                     data-testid="header-signin-btn"
                   >
                     <LogIn size={14} />
-                    <span className="header-signin-label">Sign in with Spotify</span>
+                    <span className="header-signin-label">Sign in</span>
                   </button>
                 )}
               </>
