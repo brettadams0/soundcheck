@@ -24,7 +24,7 @@ import { buildDemoDataset } from '../data/demoSeed';
 import type { ISpotifyBackend, PlaybackState } from '../data/backend';
 import { DemoLocalBackend } from '../data/demoBackend';
 import { LiveSpotifyBackend, SpotifyApiError } from '../data/liveBackend';
-import { buildLiveAnalyticsStreams } from '../data/liveAnalytics';
+import { buildLiveAnalyticsStreams, enrichFollowedShowsFromEpisodes } from '../data/liveAnalytics';
 import { soundcheckDb } from '../data/db';
 import {
   clearStoredAuth,
@@ -416,15 +416,28 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setLibrary(nextLibrary);
 
         report('Fetching recent plays & top charts', 5);
-        const liveAnalytics = await live.getLiveAnalyticsData((p) => {
-          setSyncProgress({
-            stage: p.stage,
-            completedSteps: 5 + Math.min(2, p.completedSteps),
-            totalSteps,
-            itemsLoaded: loadedCount + p.itemsLoaded,
-          });
-        });
+        const liveAnalytics = await live.getLiveAnalyticsData(
+          (p) => {
+            setSyncProgress({
+              stage: p.stage,
+              completedSteps: 5 + Math.min(2, p.completedSteps),
+              totalSteps,
+              itemsLoaded: loadedCount + p.itemsLoaded,
+            });
+          },
+          followedShows,
+        );
         setLiveAnalyticsData(liveAnalytics);
+
+        const enrichedShows = enrichFollowedShowsFromEpisodes(
+          followedShows,
+          liveAnalytics.showEpisodes ?? [],
+        );
+        const enrichedLibrary: LibrarySnapshot =
+          enrichedShows === followedShows ? nextLibrary : { ...nextLibrary, followedShows: enrichedShows };
+        if (enrichedLibrary !== nextLibrary) {
+          setLibrary(enrichedLibrary);
+        }
 
         // Build live streams, or combine with Export Vault in Hybrid Mode if present
         const vault = await soundcheckDb.loadExportVault();
@@ -433,7 +446,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           setInferences(vault.inferences);
           setLiveAnalyticsScopeState('hybrid_export');
         } else {
-          const liveStreams = buildLiveAnalyticsStreams(liveAnalytics, nextLibrary);
+          const liveStreams = buildLiveAnalyticsStreams(liveAnalytics, enrichedLibrary);
           setStreams(liveStreams);
           setInferences([]);
           setLiveAnalyticsScopeState('live_api');
@@ -704,7 +717,12 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setImportError(null);
       try {
         const parsed = await parseSpotifyExportFiles(files);
-        if (parsed.streams.length === 0 && parsed.library.likedTracks.length === 0) {
+        if (
+          parsed.streams.length === 0 &&
+          parsed.library.likedTracks.length === 0 &&
+          parsed.library.followedShows.length === 0 &&
+          parsed.library.savedEpisodes.length === 0
+        ) {
           throw new Error(
             'No recognized Spotify streaming history or library JSON records were found in the selected file(s).',
           );
