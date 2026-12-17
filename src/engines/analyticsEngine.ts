@@ -154,6 +154,7 @@ export interface EntityDetailStats {
   playlistsContaining: { id: string; name: string }[];
   metadataBadges: string[];
   description?: string;
+  durationMs?: number;
 }
 
 export function getRangeCutoff(anchorMs: number, range: DateRangeKey): number {
@@ -1017,6 +1018,7 @@ export function computeEntityStats(
   let imageUrl: string | undefined;
   let metadataBadges: string[] = [];
   let description: string | undefined;
+  let durationMs: number | undefined;
   let matchingEvents: StreamEvent[] = [];
   let playlistsContaining: { id: string; name: string }[] = [];
 
@@ -1028,6 +1030,7 @@ export function computeEntityStats(
     title = tr?.name ?? ref.id;
     subtitle = tr ? `${tr.artistNames.join(', ')} · ${tr.albumName}` : 'Track';
     spotifyUrl = tr?.spotifyUrl ?? spotifyUrl;
+    durationMs = tr?.durationMs;
     imageUrl = tr?.imageUrl ?? (tr ? mediaMaps.trackImageByUri.get(tr.uri) : mediaMaps.trackImageByUri.get(ref.id));
     metadataBadges = [
       ...(tr?.genres ?? []),
@@ -1095,6 +1098,7 @@ export function computeEntityStats(
     title = ep?.name ?? ref.id;
     subtitle = ep ? `${ep.showName} · ${ep.publisher}` : 'Podcast Episode';
     spotifyUrl = ep?.spotifyUrl ?? spotifyUrl;
+    durationMs = ep?.durationMs;
     imageUrl = ep?.imageUrl ?? mediaMaps.episodeImageByUri.get(ep?.uri ?? ref.id);
     description = ep?.description;
     if (ep) {
@@ -1155,5 +1159,6 @@ export function computeEntityStats(
     playlistsContaining,
     metadataBadges,
     description,
+    durationMs,
   };
 }

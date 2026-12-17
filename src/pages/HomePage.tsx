@@ -17,6 +17,7 @@ import { useSoundcheck } from '../store/SoundcheckContext';
 import { SleeveArt } from '../components/SleeveArt';
 import { AnimatedNumber } from '../components/AnimatedNumber';
 import { formatMinutesHuman, formatNumber } from '../utils/format';
+import { onKeyboardActivate } from '../utils/keyboard';
 
 const QUICK_ACTIONS = [
   {
@@ -315,7 +316,14 @@ export const HomePage: React.FC = () => {
           </div>
           <div className="data-list">
             {analytics.topTracks.slice(0, 5).map((item, idx) => (
-              <div key={item.uri} className="data-row interactive" onClick={() => openEntity({ type: 'track', id: item.id })}>
+              <div
+                key={item.uri}
+                className="data-row interactive"
+                role="button"
+                tabIndex={0}
+                onClick={() => openEntity({ type: 'track', id: item.id })}
+                onKeyDown={onKeyboardActivate(() => openEntity({ type: 'track', id: item.id }))}
+              >
                 <div className="row min-w-0">
                   <span className="rank-num">{idx + 1}</span>
                   <SleeveArt
@@ -353,7 +361,14 @@ export const HomePage: React.FC = () => {
           </div>
           <div className="data-list">
             {analytics.topShows.slice(0, 5).map((show, idx) => (
-              <div key={show.id} className="data-row interactive" onClick={() => openEntity({ type: 'show', id: show.id })}>
+              <div
+                key={show.id}
+                className="data-row interactive"
+                role="button"
+                tabIndex={0}
+                onClick={() => openEntity({ type: 'show', id: show.id })}
+                onKeyDown={onKeyboardActivate(() => openEntity({ type: 'show', id: show.id }))}
+              >
                 <div className="row min-w-0">
                   <span className="rank-num">{idx + 1}</span>
                   <SleeveArt
@@ -398,7 +413,14 @@ export const HomePage: React.FC = () => {
             {pinnedPlaylists.map((pl) => {
               const health = analytics.playlistHealth.find((h) => h.playlistId === pl.id);
               return (
-                <div key={pl.id} className="data-row interactive" onClick={() => openEntity({ type: 'playlist', id: pl.id })}>
+                <div
+                  key={pl.id}
+                  className="data-row interactive"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openEntity({ type: 'playlist', id: pl.id })}
+                  onKeyDown={onKeyboardActivate(() => openEntity({ type: 'playlist', id: pl.id }))}
+                >
                   <div className="row min-w-0 flex-1">
                     <Pin size={14} style={{ color: 'var(--accent-brass)', flexShrink: 0 }} />
                     <SleeveArt seed={pl.id} label={pl.name} imageUrl={pl.coverDataUrl} size={34} />

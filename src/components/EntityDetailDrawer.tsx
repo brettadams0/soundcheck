@@ -1,14 +1,29 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { ExternalLink, Play, X } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import { computeEntityStats } from '../engines/analyticsEngine';
 import { SleeveArt } from './SleeveArt';
 import { formatMinutesHuman, formatShortDate } from '../utils/format';
 import { useEscapeKey } from '../utils/useEscapeKey';
+import { useDialogFocus } from '../utils/useDialogFocus';
 
 export const EntityDetailDrawer: React.FC = () => {
-  const { activeEntity, closeEntity, streams, library, liveAnalyticsData, startAudition, openEntity } = useSoundcheck();
-  useEscapeKey(Boolean(activeEntity), closeEntity);
+  const {
+    activeEntity,
+    closeEntity,
+    streams,
+    library,
+    liveAnalyticsData,
+    startAudition,
+    openEntity,
+    pendingMutation,
+    activeWizardId,
+    historyOpen,
+  } = useSoundcheck();
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const isTopOverlay = Boolean(activeEntity) && !pendingMutation && !activeWizardId && !historyOpen;
+  useEscapeKey(isTopOverlay, closeEntity);
+  useDialogFocus(Boolean(activeEntity), panelRef);
 
   const stats = useMemo(() => {
     if (!activeEntity) return null;
@@ -46,7 +61,7 @@ export const EntityDetailDrawer: React.FC = () => {
         if (e.target === e.currentTarget) closeEntity();
       }}
     >
-      <div className="drawer-panel">
+      <div ref={panelRef} tabIndex={-1} className="drawer-panel">
         <div className="drawer-header">
           <div className="row min-w-0">
             <SleeveArt
@@ -163,7 +178,7 @@ export const EntityDetailDrawer: React.FC = () => {
                   title: stats.title,
                   subtitle: stats.subtitle,
                   type: activeEntity.type === 'episode' ? 'episode' : 'track',
-                  durationMs: 210_000,
+                  durationMs: stats.durationMs ?? 210_000,
                   spotifyUrl: stats.spotifyUrl,
                   seed: stats.seed,
                   imageUrl: stats.imageUrl,

@@ -176,32 +176,41 @@ export const SharePage: React.FC = () => {
     }
   };
 
+  const blendCandidates = useMemo(
+    () => library.likedTracks.filter((t) => t.isAvailable && !t.id.includes('dup')),
+    [library.likedTracks],
+  );
+
   const handleBuildBlendPlaylist = () => {
-    if (!decodedFriend || !compatibility) return;
+    if (!decodedFriend || !compatibility || blendCandidates.length === 0) return;
     const sharedSet = new Set(compatibility.sharedArtists.map((a) => a.toLowerCase()));
     const genreSet = new Set(compatibility.sharedGenres.map((g) => g.toLowerCase()));
-    const matchedTracks = library.likedTracks
+    const directMatches = blendCandidates
       .filter(
         (t) =>
-          t.isAvailable &&
-          !t.id.includes('dup') &&
-          (t.artistNames.some((a) => sharedSet.has(a.toLowerCase())) ||
-            t.genres.some((g) => genreSet.has(g.toLowerCase()))),
+          t.artistNames.some((a) => sharedSet.has(a.toLowerCase())) ||
+          t.genres.some((g) => genreSet.has(g.toLowerCase())),
       )
       .slice(0, 20);
+    const usedFallback = directMatches.length === 0;
+    const matchedTracks = usedFallback ? blendCandidates.slice(0, 12) : directMatches;
 
     const blendName = `Soundcheck Blend: ${persona.tasteCodePayload.name} × ${decodedFriend.name}`;
     requestMutation(
       {
         title: `Create Blend Playlist (${compatibility.overallScore}% Match)`,
-        summary: `Curate ${matchedTracks.length} shared-taste tracks for ${blendName}.`,
+        summary: usedFallback
+          ? `No direct artist/genre overlap — starting ${blendName} with ${matchedTracks.length} signature cuts from your library.`
+          : `Curate ${matchedTracks.length} shared-taste tracks for ${blendName}.`,
         targetName: blendName,
-        warnings: [],
+        warnings: usedFallback
+          ? ['No exact shared artist or genre matched your Liked Songs; using your top library picks as a starter mix.']
+          : [],
         actionType: 'create_blend',
         diffs: matchedTracks.map((t) => ({
           op: 'add',
           label: `${t.name} — ${t.artistNames[0]}`,
-          detail: `${t.genres.join(', ')}`,
+          detail: `${t.genres.join(', ') || 'Liked track'}`,
           uri: t.uri,
         })),
       },
@@ -241,6 +250,7 @@ export const SharePage: React.FC = () => {
             <button
               type="button"
               className={`btn btn-sm ${showReceipts ? 'btn-ink' : ''}`}
+              aria-pressed={showReceipts}
               onClick={() => setShowReceipts((v) => !v)}
               data-testid="toggle-receipts-btn"
             >
@@ -249,6 +259,7 @@ export const SharePage: React.FC = () => {
             <button
               type="button"
               className={`btn btn-sm ${showCritique ? 'btn-primary' : ''}`}
+              aria-pressed={showCritique}
               onClick={() => setShowCritique((v) => !v)}
               data-testid="toggle-critique-btn"
             >
@@ -310,6 +321,7 @@ export const SharePage: React.FC = () => {
                   key={id}
                   type="button"
                   className={`btn btn-sm ${template === id ? 'btn-primary' : ''}`}
+                  aria-pressed={template === id}
                   style={{ justifyContent: 'flex-start' }}
                   onClick={() => setTemplate(id)}
                   data-testid={`share-tpl-${id}`}
@@ -353,6 +365,7 @@ export const SharePage: React.FC = () => {
                   key={id}
                   type="button"
                   className={`btn btn-sm ${shareTheme === id ? 'btn-ink' : ''}`}
+                  aria-pressed={shareTheme === id}
                   onClick={() => setShareTheme(id)}
                   data-testid={`share-theme-${id}`}
                 >
@@ -556,6 +569,7 @@ export const SharePage: React.FC = () => {
                 <button
                   type="button"
                   className="btn btn-sm btn-primary"
+                  disabled={blendCandidates.length === 0}
                   onClick={handleBuildBlendPlaylist}
                   data-testid="create-blend-btn"
                 >
@@ -565,8 +579,16 @@ export const SharePage: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div className="callout callout-warn">
+            <div className="callout callout-warn row-between row-wrap">
               <span className="text-xs">Invalid Taste Code format. Must start with <code>SC1-</code>.</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setFriendCodeInput(SAMPLE_FRIEND_CODE)}
+                data-testid="reset-friend-code-btn"
+              >
+                Load sample friend
+              </button>
             </div>
           )}
         </div>

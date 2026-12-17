@@ -55,6 +55,7 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({ cells }) => {
               stroke={selected?.date === cell.date ? 'var(--ink-primary)' : 'none'}
               strokeWidth={1.2}
               onMouseEnter={() => setSelected(cell)}
+              onClick={() => setSelected(cell)}
               style={{ cursor: 'pointer' }}
             >
               <title>{`${cell.date}: ${cell.minutes}m across ${cell.streams} streams`}</title>
@@ -66,7 +67,7 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({ cells }) => {
         <span className="font-mono text-xs muted">
           {selected
             ? `${selected.date} · ${selected.minutes} min (${selected.streams} streams)`
-            : 'Hover any day to inspect daily listening volume'}
+            : 'Hover or tap any day to inspect daily listening volume'}
         </span>
         <div className="row" style={{ gap: 4 }}>
           <span className="text-xs muted">Less</span>
