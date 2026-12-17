@@ -84,7 +84,7 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await page.locator('.data-row.interactive').first().click();
     const drawer = page.getByTestId('entity-detail-drawer');
     await expect(drawer).toBeVisible();
-    await drawer.getByRole('button', { name: 'Audition', exact: true }).click();
+    await drawer.getByRole('button', { name: /^Audition .+ by .+/ }).click();
     await expect(page.getByTestId('audition-bar')).toBeVisible();
     await drawer.getByRole('button', { name: 'Close entity detail' }).click();
 
@@ -541,5 +541,84 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await expect(page.getByTestId('compatibility-result')).toContainText('% Match');
 
     expect(errors).toEqual([]);
+  });
+
+  test('provides unique contextual accessible names for Open and Audition controls across routes', async ({ page }) => {
+    const collectOpenAuditionNames = async () =>
+      page.evaluate(() => {
+        const controls = Array.from(document.querySelectorAll('button, a[href]')).filter((el) => {
+          const st = getComputedStyle(el);
+          return st.display !== 'none' && st.visibility !== 'hidden' && el.getBoundingClientRect().width > 0;
+        });
+        return controls
+          .map((el) => (el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim())
+          .filter((name) => /^(Open|Audition)\b/i.test(name));
+      });
+
+    // Home: 6 Quick Action buttons must not share bare "Open"
+    await page.goto('#/');
+    const homeNames = await collectOpenAuditionNames();
+    expect(homeNames.filter((n) => n === 'Open')).toEqual([]);
+    expect(homeNames).toContain('Open Clean stale likes');
+    expect(homeNames).toContain('Open Deduplicate playlists');
+    expect(new Set(homeNames).size).toBe(homeNames.length);
+
+    // Analytics (Tracks & Episodes): Audition buttons must include artist/show context and be unique
+    await page.goto('#/analytics');
+    await expect(page.getByRole('heading', { name: 'Listening Analytics' })).toBeVisible();
+    const trackAuditionNames = (await collectOpenAuditionNames()).filter((n) => n.startsWith('Audition'));
+    expect(trackAuditionNames.length).toBeGreaterThan(0);
+    for (const name of trackAuditionNames) {
+      expect(name).toMatch(/^Audition .+ by .+/);
+    }
+    expect(new Set(trackAuditionNames).size).toBe(trackAuditionNames.length);
+
+    await page.getByTestId('rank-tab-episodes').click();
+    const epAuditionNames = (await collectOpenAuditionNames()).filter((n) => n.startsWith('Audition'));
+    expect(epAuditionNames.length).toBeGreaterThan(0);
+    expect(new Set(epAuditionNames).size).toBe(epAuditionNames.length);
+
+    // Entity Detail Drawer + Audition Bar: contextual Audition and Open in Spotify labels
+    await page.getByTestId('rank-tab-tracks').click();
+    await page.locator('.data-row.interactive').first().click();
+    const drawer = page.getByTestId('entity-detail-drawer');
+    await expect(drawer).toBeVisible();
+    const drawerAudition = drawer.getByRole('button', { name: /^Audition .+ by .+/ });
+    await expect(drawerAudition).toBeVisible();
+    await expect(drawer.getByRole('link', { name: /^Open .+ in Spotify$/ })).toBeVisible();
+    await drawerAudition.click();
+    await expect(page.getByTestId('audition-bar')).toBeVisible();
+    await expect(page.getByTestId('audition-bar').locator('a.audition-spotify-link')).toHaveAttribute(
+      'aria-label',
+      /^Open .+ by .+ in Spotify$/,
+    );
+    await drawer.getByRole('button', { name: 'Close entity detail' }).click();
+
+    // Workbench: playlist Audition buttons include artist and stay unique even for duplicate tracks
+    await page.goto('#/workbench');
+    await expect(page.getByRole('heading', { name: 'Music & Playlist Workbench' })).toBeVisible();
+    const wbAuditionNames = (await collectOpenAuditionNames()).filter((n) => n.startsWith('Audition'));
+    expect(wbAuditionNames.length).toBeGreaterThan(0);
+    for (const name of wbAuditionNames) {
+      expect(name).toMatch(/^Audition .+ by .+/);
+    }
+    expect(new Set(wbAuditionNames).size).toBe(wbAuditionNames.length);
+
+    // Podcasts (Sweeper & Up Next): no bare "Audition", all include show context
+    await page.goto('#/podcasts');
+    await expect(page.getByRole('heading', { name: /Podcast Studio/i })).toBeVisible();
+    const podSweeperNames = (await collectOpenAuditionNames()).filter((n) => n.startsWith('Audition'));
+    expect(podSweeperNames.length).toBeGreaterThan(0);
+    for (const name of podSweeperNames) {
+      expect(name).toMatch(/^Audition .+ by .+/);
+    }
+    await page.getByRole('tab', { name: /Up Next/i }).click();
+    const upNextNames = (await collectOpenAuditionNames()).filter((n) => n.startsWith('Audition'));
+    expect(upNextNames.length).toBeGreaterThan(0);
+    expect(upNextNames.filter((n) => n === 'Audition')).toEqual([]);
+    for (const name of upNextNames) {
+      expect(name).toMatch(/^Audition .+ by .+/);
+    }
+    expect(new Set(upNextNames).size).toBe(upNextNames.length);
   });
 });

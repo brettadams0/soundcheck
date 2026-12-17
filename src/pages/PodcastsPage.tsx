@@ -299,7 +299,7 @@ export const PodcastsPage: React.FC = () => {
                     <button
                       type="button"
                       className="btn btn-ghost btn-icon"
-                      aria-label={`Audition ${ep.name}`}
+                      aria-label={`Audition ${ep.name} by ${ep.showName}`}
                       onClick={() =>
                         startAudition({
                           id: ep.id,
@@ -597,6 +597,7 @@ export const PodcastsPage: React.FC = () => {
                   <button
                     type="button"
                     className="btn btn-sm btn-podcast"
+                    aria-label={`Audition ${rec.item.name} by ${rec.item.showName}`}
                     onClick={() =>
                       startAudition({
                         id: rec.item.id,

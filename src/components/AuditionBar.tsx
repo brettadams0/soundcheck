@@ -230,6 +230,11 @@ export const AuditionBar: React.FC = () => {
               target="_blank"
               rel="noopener noreferrer"
               className="btn btn-sm audition-spotify-link"
+              aria-label={
+                auditionItem.subtitle
+                  ? `Open ${auditionItem.title} by ${auditionItem.subtitle} in Spotify`
+                  : `Open ${auditionItem.title} in Spotify`
+              }
             >
               <span className="audition-btn-label">Open</span>
               <ExternalLink size={12} />

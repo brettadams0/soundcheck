@@ -199,6 +199,11 @@ export const HomePage: React.FC = () => {
             <button
               type="button"
               className="btn btn-sm"
+              aria-label={
+                livePlayback.itemSubtitle
+                  ? `Audition ${livePlayback.itemTitle} by ${livePlayback.itemSubtitle}`
+                  : `Audition ${livePlayback.itemTitle}`
+              }
               onClick={() =>
                 startAudition({
                   id: livePlayback.itemId ?? livePlayback.itemUri!,
@@ -289,6 +294,7 @@ export const HomePage: React.FC = () => {
                   <button
                     type="button"
                     className={`btn btn-sm ${w.accent === 'podcast' ? 'btn-podcast' : 'btn-ink'}`}
+                    aria-label={`Open ${w.title}`}
                     onClick={() => openWizard(w.id)}
                     data-testid={`wizard-launch-${w.id}`}
                   >

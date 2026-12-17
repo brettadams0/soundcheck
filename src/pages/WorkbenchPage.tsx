@@ -818,7 +818,7 @@ export const WorkbenchPage: React.FC = () => {
                         <button
                           type="button"
                           className="btn btn-ghost btn-icon"
-                          aria-label={`Audition ${title}`}
+                          aria-label={`Audition ${title} by ${sub} (track ${idx + 1})`}
                           onClick={() =>
                             startAudition({
                               id: item.track?.id ?? item.episode?.id ?? item.uri,
