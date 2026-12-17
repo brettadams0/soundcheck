@@ -171,6 +171,7 @@ export const EntityDetailDrawer: React.FC = () => {
             <button
               type="button"
               className="btn btn-sm"
+              aria-label={stats.subtitle ? `Audition ${stats.title} by ${stats.subtitle}` : `Audition ${stats.title}`}
               onClick={() =>
                 startAudition({
                   id: activeEntity.id,
@@ -194,6 +195,7 @@ export const EntityDetailDrawer: React.FC = () => {
             target="_blank"
             rel="noopener noreferrer"
             className="btn btn-sm btn-ink"
+            aria-label={`Open ${stats.title} in Spotify`}
           >
             Open in Spotify
             <ExternalLink size={13} />

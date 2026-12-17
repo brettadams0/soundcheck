@@ -409,7 +409,7 @@ export const AnalyticsPage: React.FC = () => {
                   <button
                     type="button"
                     className="btn btn-ghost btn-icon"
-                    aria-label={`Audition ${item.name}`}
+                    aria-label={item.subtitle ? `Audition ${item.name} by ${item.subtitle}` : `Audition ${item.name}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       startAudition({

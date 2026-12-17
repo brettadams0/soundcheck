@@ -222,7 +222,7 @@ export const EraCompareCard: React.FC<EraCompareCardProps> = ({ streams }) => {
                   <button
                     type="button"
                     className="btn btn-ghost btn-icon"
-                    aria-label={`Audition ${title}`}
+                    aria-label={`Audition ${title} by ${sub} (${entry.year})`}
                     onClick={() =>
                       startAudition({
                         id: entry.top.id,
