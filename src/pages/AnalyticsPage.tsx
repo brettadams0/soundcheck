@@ -456,10 +456,10 @@ export const AnalyticsPage: React.FC = () => {
                 )}
                 <div className="rank-stat-col">
                   <div className="font-mono text-sm" style={{ fontWeight: 600 }}>
-                    {sortMetric === 'minutes' ? `${Math.round(item.minutes)}m` : `${item.streams}×`}
+                    {sortMetric === 'minutes' ? formatMinutesHuman(item.minutes) : `${item.streams}×`}
                   </div>
                   <div className="font-mono text-xs muted">
-                    {sortMetric === 'minutes' ? `${item.streams} plays` : `${Math.round(item.minutes)} min`}
+                    {sortMetric === 'minutes' ? `${item.streams} plays` : formatMinutesHuman(item.minutes)}
                   </div>
                 </div>
               </div>
@@ -503,7 +503,7 @@ export const AnalyticsPage: React.FC = () => {
           <div className="grid-2" style={{ gap: 10 }}>
             <div className="callout" style={{ flexDirection: 'column', gap: 4 }}>
               <span className="section-label">Biggest day</span>
-              <strong className="font-mono">{analytics.streaks.bingeDay.minutes} min</strong>
+              <strong className="font-mono">{formatMinutesHuman(analytics.streaks.bingeDay.minutes)}</strong>
               <span className="text-xs muted">
                 {analytics.streaks.bingeDay.date} · {analytics.streaks.bingeDay.streams} plays
               </span>
@@ -521,7 +521,7 @@ export const AnalyticsPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="stack-sm">
+          <div className="stack-sm" data-testid="analytics-devices-list">
             <div className="section-label">Devices</div>
             {analytics.devices.map((dev) => (
               <div key={dev.platform} className="row" style={{ gap: 10 }}>
@@ -531,9 +531,9 @@ export const AnalyticsPage: React.FC = () => {
                 </div>
                 <span
                   className="font-mono text-xs muted"
-                  style={{ minWidth: 104, textAlign: 'right', whiteSpace: 'nowrap', flexShrink: 0 }}
+                  style={{ minWidth: 112, textAlign: 'right', whiteSpace: 'nowrap', flexShrink: 0 }}
                 >
-                  {dev.sharePct}% ({dev.minutes}m)
+                  {dev.sharePct}% ({formatMinutesHuman(dev.minutes)})
                 </span>
               </div>
             ))}
@@ -624,9 +624,9 @@ export const AnalyticsPage: React.FC = () => {
                   <div className="text-xs muted">Top cut: {fo.signatureTrack}</div>
                 </div>
                 <div style={{ textAlign: 'right' }}>
-                  <span className="badge badge-brass">{fo.peakYear}: {fo.peakMinutes}m</span>
+                  <span className="badge badge-brass">{fo.peakYear}: {formatMinutesHuman(fo.peakMinutes)}</span>
                   <div className="text-xs muted font-mono" style={{ marginTop: 2 }}>
-                    Now: {fo.recentMinutes}m
+                    Now: {formatMinutesHuman(fo.recentMinutes)}
                   </div>
                 </div>
               </div>
@@ -726,7 +726,7 @@ export const AnalyticsPage: React.FC = () => {
                 <div className="min-w-0">
                   <div className="truncate" style={{ fontWeight: 600 }}>{pl.name}</div>
                   <div className="text-xs muted">
-                    {pl.itemCount} items · {pl.durationMin}m · {pl.artistDiversityPct}% variety
+                    {pl.itemCount} items · {formatMinutesHuman(pl.durationMin)} · {pl.artistDiversityPct}% variety
                   </div>
                 </div>
                 <HealthRing score={pl.score} />

@@ -364,7 +364,7 @@ export const HomePage: React.FC = () => {
                   </div>
                 </div>
                 <span className="font-mono text-xs muted" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
-                  {Math.round(item.minutes)}m
+                  {formatMinutesHuman(item.minutes)}
                 </span>
               </div>
             ))}
@@ -374,7 +374,7 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="card stack-md">
+        <div className="card stack-md" data-testid="home-top-podcasts-card">
           <div className="card-header" style={{ marginBottom: 0 }}>
             <div>
               <h2 className="card-title">Top podcasts</h2>
@@ -415,7 +415,7 @@ export const HomePage: React.FC = () => {
                   </div>
                 </div>
                 <span className="font-mono text-xs" style={{ color: 'var(--accent-podcast)', whiteSpace: 'nowrap', flexShrink: 0 }}>
-                  {Math.round(show.minutes)}m
+                  {formatMinutesHuman(show.minutes)}
                 </span>
               </div>
             ))}
@@ -495,7 +495,7 @@ export const HomePage: React.FC = () => {
                     <SleeveArt seed={pl.id} label={pl.name} imageUrl={pl.coverDataUrl} size={34} />
                     <div className="min-w-0">
                       <div className="truncate" style={{ fontWeight: 600 }}>{pl.name}</div>
-                      <div className="text-xs muted">{pl.items.length} items · {health?.durationMin ?? 0} min</div>
+                      <div className="text-xs muted">{pl.items.length} items · {formatMinutesHuman(health?.durationMin ?? 0)}</div>
                     </div>
                   </div>
                   <span

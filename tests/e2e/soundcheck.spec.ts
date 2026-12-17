@@ -958,4 +958,35 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
 
     expect(errors).toEqual([]);
   });
+
+  test('formats minute totals as hours/minutes on Home top podcasts and Analytics devices/decades', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+
+    await page.goto('#/');
+    const topPodcastsCard = page.getByTestId('home-top-podcasts-card');
+    await expect(topPodcastsCard).toBeVisible();
+    await expect(topPodcastsCard).toContainText(/\d+h(\s+\d+m)?/);
+    await expect(topPodcastsCard).not.toContainText(/\b\d{4,}m\b/);
+
+    await page.goto('#/analytics');
+    const devicesList = page.getByTestId('analytics-devices-list');
+    await expect(devicesList).toBeVisible();
+    await expect(devicesList).toContainText(/\(\d+h(\s+\d+m)?\)/);
+    await expect(devicesList).not.toContainText(/\b\d{4,}m\b/);
+
+    const decadesList = page.getByTestId('analytics-decades-list');
+    await expect(decadesList).toBeVisible();
+    await expect(decadesList).toContainText(/\(\d+h(\s+\d+m)?\)/);
+    await expect(decadesList).not.toContainText(/\b\d{4,}m\b/);
+
+    const overflowPx = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflowPx).toBeLessThanOrEqual(2);
+    expect(errors).toEqual([]);
+  });
 });

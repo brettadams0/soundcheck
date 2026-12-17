@@ -1,5 +1,6 @@
 import React from 'react';
 import { AnimatedNumber } from '../AnimatedNumber';
+import { formatMinutesHuman } from '../../utils/format';
 
 interface EraTimelineProps {
   decades: { decade: string; minutes: number; sharePct: number }[];
@@ -29,7 +30,7 @@ export const EraTimeline: React.FC<EraTimelineProps> = ({ decades, listeningAge 
         <span className="badge badge-brass">Weighted by Release Era</span>
       </div>
 
-      <div className="stack-sm">
+      <div className="stack-sm" data-testid="analytics-decades-list">
         {decades.map((d) => (
           <div key={d.decade} className="row" style={{ gap: 10 }}>
             <span className="font-mono text-xs" style={{ width: 44, flexShrink: 0 }}>{d.decade}</span>
@@ -41,9 +42,9 @@ export const EraTimeline: React.FC<EraTimelineProps> = ({ decades, listeningAge 
             </div>
             <span
               className="font-mono text-xs muted"
-              style={{ minWidth: 96, textAlign: 'right', whiteSpace: 'nowrap', flexShrink: 0 }}
+              style={{ minWidth: 108, textAlign: 'right', whiteSpace: 'nowrap', flexShrink: 0 }}
             >
-              {d.sharePct}% ({d.minutes}m)
+              {d.sharePct}% ({formatMinutesHuman(d.minutes)})
             </span>
           </div>
         ))}
