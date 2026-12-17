@@ -356,8 +356,11 @@ export function computeAnalytics(
       imageUrl: art.imageUrl,
     });
   }
-  const showByName = new Map<string, string>();
-  for (const s of library.followedShows) showByName.set(s.name.toLowerCase(), s.id);
+  const showByName = new Map<string, { id: string; publisher: string }>();
+  for (const s of library.followedShows) {
+    showByName.set(s.name.toLowerCase(), { id: s.id, publisher: s.publisher });
+  }
+  const allKnownEpisodes = [...library.savedEpisodes, ...(liveData?.showEpisodes ?? [])];
 
   let totalMs = 0;
   let musicMs = 0;
@@ -625,13 +628,14 @@ export function computeAnalytics(
 
   const topShows = buildRanked(streams, olderHalf, (ev) => {
     if (ev.contentType !== 'podcast' || !ev.showName) return null;
-    const id = showByName.get(ev.showName.toLowerCase()) ?? `show_${ev.showName.toLowerCase().replace(/\s+/g, '_')}`;
+    const showInfo = showByName.get(ev.showName.toLowerCase());
+    const id = showInfo?.id ?? `show_${ev.showName.toLowerCase().replace(/\s+/g, '_')}`;
     return {
       key: ev.showName.toLowerCase(),
       id,
       uri: `spotify:show:${id}`,
       name: ev.showName,
-      subtitle: 'Podcast Show',
+      subtitle: showInfo?.publisher || 'Podcast Show',
       entityType: 'show',
       kind: 'podcast',
       imageUrl: mediaMaps.showImageByName.get(ev.showName.toLowerCase()),
@@ -640,7 +644,7 @@ export function computeAnalytics(
 
   const topEpisodes = buildRanked(streams, olderHalf, (ev) => {
     if (ev.contentType !== 'podcast' || !ev.episodeName) return null;
-    const ep = library.savedEpisodes.find((e) => e.uri === ev.uri || e.name === ev.episodeName);
+    const ep = allKnownEpisodes.find((e) => e.uri === ev.uri || e.name === ev.episodeName);
     return {
       key: `${ev.showName ?? ''}::${ev.episodeName}`.toLowerCase(),
       id: ep?.id ?? ev.uri,
@@ -881,10 +885,29 @@ export function computeAnalytics(
 
   // Dedicated Podcast Analytics
   const podcastStreams = streams.filter((s) => s.contentType === 'podcast');
-  const podTotal = Math.max(1, podcastStreams.length);
-  const pod25 = podcastStreams.filter((s) => s.msPlayed >= (s.durationMs ?? 1_800_000) * 0.25).length;
-  const pod75 = podcastStreams.filter((s) => s.msPlayed >= (s.durationMs ?? 1_800_000) * 0.75).length;
-  const podDone = podcastStreams.filter((s) => !s.skipped && s.msPlayed >= (s.durationMs ?? 1_800_000) * 0.85).length;
+  const podCount = podcastStreams.length;
+  const podTotal = Math.max(1, podCount);
+  const isPodCompleted = (s: StreamEvent): boolean => {
+    if (s.skipped) return false;
+    if (s.durationMs !== undefined && s.durationMs > 0) {
+      return s.msPlayed >= s.durationMs * 0.85 || (s.reasonEnd === 'trackdone' && s.msPlayed >= s.durationMs * 0.7);
+    }
+    // Export history omits episode durationMs: trust non-skipped trackdone (>= 60s) or >= 25.5m
+    return (s.reasonEnd === 'trackdone' && s.msPlayed >= 60_000) || s.msPlayed >= 1_530_000;
+  };
+  const podDone = podcastStreams.filter((s) => isPodCompleted(s)).length;
+  const pod75 = podcastStreams.filter((s) =>
+    isPodCompleted(s) ||
+    (s.durationMs !== undefined && s.durationMs > 0
+      ? s.msPlayed >= s.durationMs * 0.75
+      : s.msPlayed >= 1_350_000),
+  ).length;
+  const pod25 = podcastStreams.filter((s) =>
+    isPodCompleted(s) ||
+    (s.durationMs !== undefined && s.durationMs > 0
+      ? s.msPlayed >= s.durationMs * 0.25
+      : s.msPlayed >= 300_000),
+  ).length;
 
   const lengthBuckets = [
     { bucket: '<25m', min: 0, max: 25, count: 0, compSum: 0 },
@@ -894,7 +917,9 @@ export function computeAnalytics(
   ];
   for (const s of podcastStreams) {
     const durMin = (s.durationMs ?? s.msPlayed) / 60_000;
-    const comp = Math.min(1, s.msPlayed / Math.max(1, s.durationMs ?? s.msPlayed));
+    const comp = isPodCompleted(s)
+      ? 1
+      : Math.min(1, s.msPlayed / Math.max(1, s.durationMs ?? Math.max(s.msPlayed, 1_800_000)));
     const b = lengthBuckets.find((x) => durMin >= x.min && durMin < x.max) ?? lengthBuckets[3]!;
     b.count += 1;
     b.compSum += comp;
@@ -915,12 +940,17 @@ export function computeAnalytics(
     }
   }
   const backlogHours = Math.round((backlogMs / 3_600_000) * 10) / 10;
-  const spanWeeks = Math.max(
-    1,
-    dateRange === '30d' ? 4.3 : dateRange === '6m' ? 26 : dateRange === '1y' ? 52 : 200,
-  );
-  const weeklyPodcastHours = Math.max(0.5, Math.round((podcastMinutes / 60 / spanWeeks) * 10) / 10);
-  const weeksToClearBacklog = Math.round((backlogHours / weeklyPodcastHours) * 10) / 10;
+  const maxRangeWeeks = dateRange === '30d' ? 4.3 : dateRange === '6m' ? 26 : dateRange === '1y' ? 52 : 200;
+  const oldestPodMs = podcastStreams.length > 0 ? new Date(podcastStreams[podcastStreams.length - 1]!.ts).getTime() : anchorMs;
+  const newestPodMs = podcastStreams.length > 0 ? new Date(podcastStreams[0]!.ts).getTime() : anchorMs;
+  const observedWeeks = Math.max(1, (newestPodMs - oldestPodMs) / (7 * 86_400_000));
+  const spanWeeks = Math.min(maxRangeWeeks, Math.max(1, observedWeeks));
+  const weeklyPodcastHours =
+    podcastMinutes > 0
+      ? Math.max(0.1, Math.round((podcastMinutes / 60 / spanWeeks) * 10) / 10)
+      : 0;
+  const weeksToClearBacklog =
+    weeklyPodcastHours > 0 ? Math.round((backlogHours / weeklyPodcastHours) * 10) / 10 : 0;
 
   const devices = Array.from(deviceMap.entries())
     .map(([platform, v]) => ({
@@ -983,10 +1013,10 @@ export function computeAnalytics(
     sonicRadar,
     podcastAnalytics: {
       completionFunnel: [
-        { stage: 'Started', count: podcastStreams.length, pct: 100 },
-        { stage: 'Past 25%', count: pod25, pct: Math.round((pod25 / podTotal) * 100) },
-        { stage: 'Past 75%', count: pod75, pct: Math.round((pod75 / podTotal) * 100) },
-        { stage: 'Completed', count: podDone, pct: Math.round((podDone / podTotal) * 100) },
+        { stage: 'Started', count: podCount, pct: podCount > 0 ? 100 : 0 },
+        { stage: 'Past 25%', count: pod25, pct: podCount > 0 ? Math.round((pod25 / podTotal) * 100) : 0 },
+        { stage: 'Past 75%', count: pod75, pct: podCount > 0 ? Math.round((pod75 / podTotal) * 100) : 0 },
+        { stage: 'Completed', count: podDone, pct: podCount > 0 ? Math.round((podDone / podTotal) * 100) : 0 },
       ],
       lengthHistogram: lengthBuckets.map((b) => ({
         bucket: b.bucket,
@@ -1083,7 +1113,16 @@ export function computeEntityStats(
   } else if (ref.type === 'show') {
     kind = 'podcast';
     const show = library.followedShows.find((s) => s.id === ref.id || s.name.toLowerCase() === ref.id.toLowerCase());
-    title = show?.name ?? ref.id;
+    const fallbackStreamShow = !show
+      ? streams.find(
+          (ev) =>
+            ev.contentType === 'podcast' &&
+            ev.showName &&
+            (`show_${ev.showName.toLowerCase().replace(/\s+/g, '_')}` === ref.id ||
+              ev.showName.toLowerCase() === ref.id.toLowerCase()),
+        )?.showName
+      : undefined;
+    title = show?.name ?? fallbackStreamShow ?? ref.id;
     subtitle = show ? `${show.publisher} · ${show.category}` : 'Podcast Show';
     spotifyUrl = show?.spotifyUrl ?? spotifyUrl;
     imageUrl = show?.imageUrl ?? mediaMaps.showImageByName.get(title.toLowerCase());
@@ -1094,7 +1133,9 @@ export function computeEntityStats(
     );
   } else if (ref.type === 'episode') {
     kind = 'podcast';
-    const ep = library.savedEpisodes.find((e) => e.id === ref.id || e.uri === ref.id);
+    const ep =
+      library.savedEpisodes.find((e) => e.id === ref.id || e.uri === ref.id) ??
+      liveData?.showEpisodes?.find((e) => e.id === ref.id || e.uri === ref.id);
     title = ep?.name ?? ref.id;
     subtitle = ep ? `${ep.showName} · ${ep.publisher}` : 'Podcast Episode';
     spotifyUrl = ep?.spotifyUrl ?? spotifyUrl;

@@ -542,4 +542,240 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
 
     expect(errors).toEqual([]);
   });
+
+  test('tracks podcast plays, minutes, and shows from Extended and 1-Year exports across Podcasts, Analytics, and Home', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+
+    await page.goto('#/data');
+
+    const extendedJson = JSON.stringify([
+      {
+        ts: '2026-10-02T21:14:00Z',
+        ms_played: 240_000,
+        master_metadata_track_name: 'May Ninth',
+        master_metadata_album_artist_name: 'Khruangbin',
+        master_metadata_album_album_name: 'A LA SALA',
+        spotify_track_uri: 'spotify:track:pod_exp_trk_1',
+        reason_end: 'trackdone',
+        skipped: false,
+        platform: 'macOS',
+      },
+      {
+        ts: '2026-10-03T08:10:00Z',
+        ms_played: 2_400_000,
+        episode_name: 'Modular Record Stores of Tokyo',
+        episode_show_name: '99% Invisible',
+        spotify_episode_uri: 'spotify:episode:pod_exp_ep_1',
+        reason_end: 'trackdone',
+        skipped: false,
+        platform: 'CarPlay',
+      },
+      {
+        ts: '2026-10-04T08:10:00Z',
+        ms_played: 1_200_000,
+        episode_name: 'The Sound of Vinyl',
+        episode_show_name: '99% Invisible',
+        spotify_episode_uri: 'spotify:episode:pod_exp_ep_2',
+        reason_end: 'endplay',
+        skipped: false,
+        platform: 'iOS',
+      },
+    ]);
+
+    const oneYearPodcastJson = JSON.stringify([
+      {
+        endTime: '2026-10-05 09:30',
+        podcastName: 'Darknet Diaries',
+        episodeName: 'EP 140: The Vault',
+        msPlayed: 1_800_000,
+      },
+    ]);
+
+    const zipBytes = zipSync({
+      'Spotify Extended Streaming History/Streaming_History_Audio_2026_0.json': strToU8(extendedJson),
+      'MyData/StreamingHistory_podcast_0.json': strToU8(oneYearPodcastJson),
+    });
+
+    await page.getByTestId('export-file-input').setInputFiles({
+      name: 'podcasts_export.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(zipBytes),
+    });
+
+    await expect(page.getByTestId('import-summary-card')).toContainText('1 music · 3 podcasts');
+
+    // Podcasts page shows real podcast minutes, plays, shows, and episodes from both formats
+    await page.goto('#/podcasts');
+    const kpiStrip = page.getByTestId('podcast-kpi-strip');
+    await expect(kpiStrip).toBeVisible();
+    await expect(kpiStrip).toContainText('1h 30m');
+    await expect(kpiStrip).toContainText('3 plays logged');
+    await expect(kpiStrip).toContainText('99% Invisible');
+    await expect(page.getByText('Modular Record Stores of Tokyo').first()).toBeVisible();
+    await expect(page.getByText('EP 140: The Vault').first()).toBeVisible();
+
+    await page.getByTestId('pod-tab-shows').click();
+    await expect(page.getByText('99% Invisible').first()).toBeVisible();
+    await expect(page.getByText('Darknet Diaries').first()).toBeVisible();
+
+    // Analytics page shows both podcast shows and episodes
+    await page.goto('#/analytics');
+    await page.getByTestId('rank-tab-shows').click();
+    await expect(page.getByText('99% Invisible').first()).toBeVisible();
+    await expect(page.getByText('Darknet Diaries').first()).toBeVisible();
+
+    // Home page shows Top podcasts
+    await page.goto('#/');
+    await expect(page.getByText('99% Invisible').first()).toBeVisible();
+    await expect(page.getByText('Darknet Diaries').first()).toBeVisible();
+
+    // Cleanup vault
+    await page.goto('#/data');
+    await page.getByTestId('purge-vault-btn').click();
+    expect(errors).toEqual([]);
+  });
+
+  test('surfaces live podcast resume_point progress and explains Spotify Web API limits honestly when none exist', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.addInitScript(() => {
+      localStorage.setItem('soundcheck_byo_client_id', 'test_live_pod_client');
+      sessionStorage.setItem('soundcheck_pkce_state', 'pkce_pod_state');
+      sessionStorage.setItem('soundcheck_pkce_verifier', 'pkce_pod_verifier');
+    });
+
+    await page.route('https://accounts.spotify.com/api/token', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          access_token: 'live_pod_access_tok',
+          refresh_token: 'live_pod_refresh_tok',
+          expires_in: 3600,
+        }),
+      });
+    });
+
+    let includeResumeProgress = true;
+
+    await page.route('https://api.spotify.com/v1/**', async (route) => {
+      const url = route.request().url();
+      if (url.endsWith('/v1/me')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ account_id: 'pod_live_user', display_name: 'Pod Live' }),
+        });
+      }
+      if (url.includes('/v1/me/player?')) {
+        return route.fulfill({ status: 204 });
+      }
+      if (url.includes('/v1/me/player/recently-played')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [
+              {
+                played_at: '2026-12-16T18:00:00Z',
+                track: {
+                  id: 'm_1',
+                  uri: 'spotify:track:m_1',
+                  name: 'Live Music Track',
+                  artists: [{ id: 'a_1', name: 'Live Music Artist' }],
+                  album: { id: 'alb_1', name: 'Live Album', release_date: '2025-05-01', images: [] },
+                  duration_ms: 210_000,
+                },
+              },
+            ],
+          }),
+        });
+      }
+      if (url.includes('/v1/me/shows')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [
+              {
+                added_at: '2026-01-01T00:00:00Z',
+                show: {
+                  id: 'sh_live_1',
+                  uri: 'spotify:show:sh_live_1',
+                  name: 'Twenty Thousand Hertz',
+                  publisher: 'Defacto Sound',
+                  description: 'Stories behind the world’s most recognizable sounds.',
+                  total_episodes: 220,
+                  images: [],
+                },
+              },
+            ],
+            next: null,
+          }),
+        });
+      }
+      if (url.includes('/v1/shows/sh_live_1/episodes')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: [
+              {
+                id: 'ep_live_show_1',
+                uri: 'spotify:episode:ep_live_show_1',
+                name: 'The THX Deep Note',
+                duration_ms: 2_100_000,
+                release_date: '2026-12-12',
+                ...(includeResumeProgress
+                  ? { resume_point: { fully_played: true, resume_position_ms: 0 } }
+                  : {}),
+              },
+            ],
+          }),
+        });
+      }
+      if (url.includes('/v1/me/following')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ artists: { items: [], next: null } }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ items: [], next: null }),
+      });
+    });
+
+    // 1. Live mode WITH resume_point on followed show episode
+    await page.goto('?code=pod_code_1&state=pkce_pod_state#/podcasts');
+    await expect(page.getByTestId('data-mode-pill')).toContainText('Pod Live', { timeout: 10_000 });
+    await expect(page.getByTestId('live-podcast-notice')).toContainText(/resume progress/i);
+    await expect(page.getByTestId('podcast-kpi-strip')).toContainText('35m');
+    await expect(page.getByTestId('podcast-kpi-strip')).toContainText('Twenty Thousand Hertz');
+
+    // 2. Re-sync WITHOUT resume_point -> UI plainly states Spotify Web API limitation instead of 0 podcasts
+    includeResumeProgress = false;
+    await page.goto('#/');
+    await page.getByRole('button', { name: /Refresh library/i }).click();
+    await expect(page.getByTestId('home-podcast-api-note')).toContainText(/Spotify API has no play history/i, { timeout: 10_000 });
+    await expect(page.getByTestId('home-top-podcasts-live-note')).toContainText(/Spotify’s Web API/i);
+    await expect(page.getByText('Twenty Thousand Hertz').first()).toBeVisible();
+
+    await page.goto('#/podcasts');
+    await expect(page.getByTestId('live-podcast-notice')).toContainText(/does not provide podcast play history/i);
+    await expect(page.getByTestId('podcast-funnel-empty')).toBeVisible();
+
+    await page.goto('#/analytics');
+    await page.getByTestId('rank-tab-shows').click();
+    await expect(page.getByTestId('rankings-empty-state')).toContainText(/Spotify’s live API/i);
+
+    expect(errors).toEqual([]);
+  });
 });

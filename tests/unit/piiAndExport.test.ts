@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
 import { inferSkipped, stripPiiRecord } from '../../src/utils/pii';
 import { parseSpotifyExportBuffers } from '../../src/data/exportParser';
+import { computeAnalytics } from '../../src/engines/analyticsEngine';
 
 describe('PII Sanitization & 2015–2022 Skip Heuristic', () => {
   it('strips all sensitive PII fields and counts them accurately', () => {
@@ -157,5 +158,95 @@ describe('PII Sanitization & 2015–2022 Skip Heuristic', () => {
     // Ensure zero PII leaked onto stream objects
     expect(JSON.stringify(parsed.streams)).not.toContain('203.0.113.10');
     expect(JSON.stringify(parsed.streams)).not.toContain('secret_user');
+
+    // Both Extended and 1-Year podcast shows & episodes populate library cleanly
+    expect(parsed.library.followedShows.map((s) => s.name)).toEqual(
+      expect.arrayContaining(['99% Invisible', 'Song Exploder']),
+    );
+    expect(parsed.library.savedEpisodes.length).toBe(2);
+  });
+
+  it('counts podcast plays, minutes, shows, completion, and library entries accurately across Extended and 1-Year export formats', () => {
+    const extendedPodcasts = JSON.stringify([
+      // Multi-session listen on same episode (10m partial, then 20m finished)
+      {
+        ts: '2026-09-01T08:00:00Z',
+        ms_played: 600_000,
+        episode_name: 'Tape Loops Explained',
+        episode_show_name: 'Twenty Thousand Hertz',
+        spotify_episode_uri: 'spotify:episode:ep_loops',
+        reason_end: 'endplay',
+        skipped: false,
+        platform: 'iOS',
+      },
+      {
+        ts: '2026-09-02T08:15:00Z',
+        ms_played: 1_200_000,
+        episode_name: 'Tape Loops Explained',
+        episode_show_name: 'Twenty Thousand Hertz',
+        spotify_episode_uri: 'spotify:episode:ep_loops',
+        reason_end: 'trackdone',
+        skipped: false,
+        platform: 'CarPlay',
+      },
+      // Short 18-minute completed episode (should count as completed even without durationMs)
+      {
+        ts: '2026-10-10T09:00:00Z',
+        ms_played: 1_080_000,
+        episode_name: 'Short Dispatch',
+        episode_show_name: 'Twenty Thousand Hertz',
+        spotify_episode_uri: 'spotify:episode:ep_short',
+        reason_end: 'trackdone',
+        skipped: false,
+        platform: 'iOS',
+      },
+    ]);
+
+    const oneYearPodcasts = JSON.stringify([
+      {
+        endTime: '2026-11-05 14:20',
+        podcastName: 'Darknet Diaries',
+        episodeName: 'EP 140: The Vault',
+        msPlayed: 2_700_000, // 45m
+      },
+      {
+        endTime: '2026-11-06 09:05:30',
+        podcastName: 'Darknet Diaries',
+        episodeName: 'EP 141: Quick Skip',
+        msPlayed: 30_000, // 0.5m skipped
+      },
+    ]);
+
+    const parsed = parseSpotifyExportBuffers([
+      { name: 'Streaming_History_Audio_2026_0.json', bytes: strToU8(extendedPodcasts) },
+      { name: 'StreamingHistory_podcast_0.json', bytes: strToU8(oneYearPodcasts) },
+    ]);
+
+    expect(parsed.summary.podcastEvents).toBe(5);
+    expect(parsed.summary.musicEvents).toBe(0);
+    expect(parsed.library.followedShows.length).toBe(2);
+
+    const tthShow = parsed.library.followedShows.find((s) => s.name === 'Twenty Thousand Hertz');
+    expect(tthShow?.lastReleaseDate).toBe('2026-10-10T09:00:00Z'); // latest, not oldest!
+    expect(tthShow?.totalEpisodes).toBe(2);
+
+    const loopsEp = parsed.library.savedEpisodes.find((e) => e.uri === 'spotify:episode:ep_loops');
+    expect(loopsEp?.resumePoint.fullyPlayed).toBe(true);
+    expect(loopsEp?.resumePoint.resumePositionMs).toBe(1_800_000); // accumulated 10m + 20m
+
+    const ddShow = parsed.library.followedShows.find((s) => s.name === 'Darknet Diaries');
+    expect(ddShow).toBeDefined();
+    expect(ddShow?.lastReleaseDate).toBe('2026-11-06T09:05:30Z');
+
+    const analytics = computeAnalytics(parsed.streams, parsed.library, 'all', 'all');
+    expect(analytics.podcastMinutes).toBe(94); // (600+1200+1080+2700+30)s = 5610s = 93.5m -> 94m
+    expect(analytics.uniqueShows).toBe(2);
+    expect(analytics.topShows.length).toBe(2);
+    expect(analytics.topShows[0]?.name).toBe('Twenty Thousand Hertz');
+    expect(analytics.topShows[0]?.streams).toBe(3);
+    expect(analytics.topShows[1]?.name).toBe('Darknet Diaries');
+    expect(analytics.topShows[1]?.streams).toBe(2);
+    expect(analytics.podcastAnalytics.completionFunnel[0]).toEqual({ stage: 'Started', count: 5, pct: 100 });
+    expect(analytics.podcastAnalytics.completionFunnel[3]?.count).toBe(3); // ep_loops finish, ep_short, EP 140
   });
 });

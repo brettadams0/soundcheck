@@ -80,8 +80,12 @@ export interface ISpotifyBackend {
   restoreSnapshot(snapshot: LibrarySnapshot): Promise<void>;
 
   // Optional Live Analytics endpoints (active on LiveSpotifyBackend)
+  getShowEpisodes?(show: Show, limit?: number): Promise<Episode[]>;
   getRecentlyPlayed?(): Promise<LiveRecentPlay[]>;
   getTopTracks?(timeRange: LiveTopRange): Promise<Track[]>;
   getTopArtists?(timeRange: LiveTopRange): Promise<Artist[]>;
-  getLiveAnalyticsData?(onProgress?: (progress: LiveSyncProgress) => void): Promise<LiveAnalyticsData>;
+  getLiveAnalyticsData?(
+    onProgress?: (progress: LiveSyncProgress) => void,
+    followedShows?: Show[],
+  ): Promise<LiveAnalyticsData>;
 }
