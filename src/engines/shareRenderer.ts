@@ -83,6 +83,100 @@ function trunc(s: string, max: number): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
+const ICEBERG_SEP = ' · ';
+
+function estimateSansWidth(text: string, fontSize: number): number {
+  let units = 0;
+  for (const ch of text) {
+    if ("ilIjtf1.,:;!'`|· ".includes(ch)) {
+      units += 0.34;
+    } else if ('WMwm@%&'.includes(ch)) {
+      units += 0.84;
+    } else if (ch >= 'A' && ch <= 'Z') {
+      units += 0.68;
+    } else {
+      units += 0.56;
+    }
+  }
+  return units * fontSize;
+}
+
+function layoutIcebergTierArtists(
+  artistNames: string[],
+  maxWidth: number,
+  maxLines: number,
+  singleFontSize: number,
+  multiFontSize: number,
+): { lines: string[]; fontSize: number } {
+  if (artistNames.length === 0) {
+    return { lines: ['—'], fontSize: singleFontSize };
+  }
+
+  const singleLine = artistNames.join(ICEBERG_SEP);
+  if (estimateSansWidth(singleLine, singleFontSize) <= maxWidth) {
+    return { lines: [singleLine], fontSize: singleFontSize };
+  }
+
+  const wrapAtSize = (fontSize: number): { lines: string[]; overflowCount: number } => {
+    const lines: string[] = [];
+    let current = '';
+    let placed = 0;
+
+    for (let i = 0; i < artistNames.length; i++) {
+      let name = artistNames[i]!;
+      if (estimateSansWidth(name, fontSize) > maxWidth) {
+        while (name.length > 4 && estimateSansWidth(`${name}…`, fontSize) > maxWidth) {
+          name = name.slice(0, -1);
+        }
+        name = `${name}…`;
+      }
+
+      const candidate = current ? `${current}${ICEBERG_SEP}${name}` : name;
+      if (estimateSansWidth(candidate, fontSize) <= maxWidth) {
+        current = candidate;
+        placed = i + 1;
+      } else if (lines.length + 1 < maxLines) {
+        if (current) lines.push(current);
+        current = name;
+        placed = i + 1;
+      } else {
+        break;
+      }
+    }
+    if (current) lines.push(current);
+    return { lines, overflowCount: artistNames.length - placed };
+  };
+
+  let chosenSize = multiFontSize;
+  let result = wrapAtSize(multiFontSize);
+  if (result.overflowCount > 0) {
+    const compactSize = Math.max(11.5, multiFontSize - 1.5);
+    const compact = wrapAtSize(compactSize);
+    if (compact.overflowCount < result.overflowCount) {
+      chosenSize = compactSize;
+      result = compact;
+    }
+  }
+
+  if (result.overflowCount > 0 && result.lines.length > 0) {
+    const lastIdx = result.lines.length - 1;
+    let remaining = result.overflowCount;
+    const parts = result.lines[lastIdx]!.split(ICEBERG_SEP);
+    let suffix = `${ICEBERG_SEP}+${remaining} more`;
+    while (
+      parts.length > 1 &&
+      estimateSansWidth(`${parts.join(ICEBERG_SEP)}${suffix}`, chosenSize) > maxWidth
+    ) {
+      parts.pop();
+      remaining += 1;
+      suffix = `${ICEBERG_SEP}+${remaining} more`;
+    }
+    result.lines[lastIdx] = `${parts.join(ICEBERG_SEP)}${suffix}`;
+  }
+
+  return { lines: result.lines, fontSize: chosenSize };
+}
+
 const FONT_SANS = "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif";
 const FONT_MONO = "'IBM Plex Mono', ui-monospace, Menlo, monospace";
 
@@ -138,16 +232,42 @@ export function renderShareSvg(
     `;
   } else if (opts.template === 'iceberg') {
     const tierH = Math.floor((height - 170) / 6);
+    const rectH = tierH - 8;
+    const innerPadX = 14;
+    const innerWidth = width - pad * 2 - innerPadX * 2;
+    const maxLines = opts.aspect === '9:16' ? 3 : 2;
+    const singleFontSize = opts.aspect === '9:16' ? 16 : 15.5;
+    const multiFontSize = opts.aspect === '9:16' ? 14.5 : 13.5;
+    const headerOffsetY = opts.aspect === '1:1' ? 18 : 20;
+
     const shelves = analytics.iceberg
       .map((tier, idx) => {
         const y = 118 + idx * tierH;
         const opacity = 0.08 + idx * 0.1;
-        const names = tier.artists.slice(0, 5).map((a) => a.name).join('  ·  ') || '—';
+        const artistNames = tier.artists.slice(0, 5).map((a) => a.name);
+        const { lines, fontSize } = layoutIcebergTierArtists(
+          artistNames,
+          innerWidth,
+          maxLines,
+          singleFontSize,
+          multiFontSize,
+        );
+        const lineH = Math.round(fontSize * 1.32);
+        const headerBottom = headerOffsetY + 4;
+        const availH = rectH - headerBottom;
+        const textBlockH = (lines.length - 1) * lineH + fontSize;
+        const firstLineY = Math.round(y + headerBottom + Math.max(4, (availH - textBlockH) / 2) + fontSize * 0.8);
+        const artistLinesMarkup = lines
+          .map(
+            (line, lineIdx) =>
+              `<text x="${pad + innerPadX}" y="${firstLineY + lineIdx * lineH}" font-family="${FONT_SANS}" font-weight="600" font-size="${fontSize}" fill="${p.ink}" data-iceberg-artists="${idx}">${esc(line)}</text>`,
+          )
+          .join('');
         return `
-          <rect x="${pad}" y="${y}" width="${width - pad * 2}" height="${tierH - 8}" rx="6" fill="${p.secondary}" fill-opacity="${opacity}" stroke="${p.border}"/>
-          <text x="${pad + 14}" y="${y + 20}" font-family="${FONT_MONO}" font-size="10" letter-spacing="0.8" fill="${p.muted}">${esc(tier.label.toUpperCase())}</text>
-          <text x="${width - pad - 14}" y="${y + 20}" text-anchor="end" font-family="${FONT_MONO}" font-size="10" fill="${p.muted}">${esc(tier.depthRange)}</text>
-          <text x="${pad + 14}" y="${y + 44}" font-family="${FONT_SANS}" font-weight="600" font-size="16" fill="${p.ink}">${esc(trunc(names, 54))}</text>
+          <rect x="${pad}" y="${y}" width="${width - pad * 2}" height="${rectH}" rx="6" fill="${p.secondary}" fill-opacity="${opacity}" stroke="${p.border}"/>
+          <text x="${pad + innerPadX}" y="${y + headerOffsetY}" font-family="${FONT_MONO}" font-size="10" letter-spacing="0.8" fill="${p.muted}">${esc(tier.label.toUpperCase())}</text>
+          <text x="${width - pad - innerPadX}" y="${y + headerOffsetY}" text-anchor="end" font-family="${FONT_MONO}" font-size="10" fill="${p.muted}">${esc(tier.depthRange)}</text>
+          ${artistLinesMarkup}
         `;
       })
       .join('');
