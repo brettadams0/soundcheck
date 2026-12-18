@@ -1,15 +1,18 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ShieldCheck, X } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import { useEscapeKey } from '../utils/useEscapeKey';
 import { useDialogFocus } from '../utils/useDialogFocus';
 
 export const DryRunModal: React.FC = () => {
-  const { pendingMutation, isMutating, confirmMutation, cancelMutation } = useSoundcheck();
+  const { dataMode, pendingMutation, isMutating, confirmMutation, cancelMutation } = useSoundcheck();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const isOpen = Boolean(pendingMutation);
   useEscapeKey(isOpen && !isMutating, cancelMutation);
   useDialogFocus(isOpen, panelRef);
+  const [page, setPage] = useState(0);
+  const pageSize = 40;
+  const start = page * pageSize;
   if (!pendingMutation) return null;
 
   const { plan } = pendingMutation;
@@ -31,7 +34,7 @@ export const DryRunModal: React.FC = () => {
       <div ref={panelRef} tabIndex={-1} className="modal-panel">
         <div className="modal-header">
           <div>
-            <div className="section-label">Dry-Run Diff Preview · Snapshot Protected</div>
+            <div className="section-label">{dataMode === 'live' ? 'Review Spotify changes' : 'Local preview · Spotify stays unchanged'}</div>
             <h2 id="dry-run-title" className="card-title" style={{ marginTop: 4 }}>
               {plan.title}
             </h2>
@@ -66,8 +69,8 @@ export const DryRunModal: React.FC = () => {
             </div>
           )}
 
-          <div className="diff-list" aria-label="Planned changes">
-            {plan.diffs.slice(0, 80).map((item, idx) => (
+          <div key={page} className="diff-list" aria-label="Planned changes" tabIndex={0} role="region">
+            {plan.diffs.slice(start, start + pageSize).map((item, idx) => (
               <div key={idx} className={`diff-item diff-op-${item.op === 'update' ? 'move' : item.op}`}>
                 <div className="min-w-0 flex-1">
                   <div className="truncate" style={{ fontWeight: 600 }}>
@@ -79,17 +82,21 @@ export const DryRunModal: React.FC = () => {
                 <span className="badge">{item.op}</span>
               </div>
             ))}
-            {plan.diffs.length > 80 && (
-              <div className="diff-item muted text-xs">
-                …and {plan.diffs.length - 80} additional items in this batch.
-              </div>
-            )}
           </div>
+          {plan.diffs.length > pageSize && (
+            <div className="row-between row-wrap">
+              <button className="btn" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
+              <span role="status">{start + 1}–{Math.min(start + pageSize, plan.diffs.length)} of {plan.diffs.length}</span>
+              <button className="btn" disabled={start + pageSize >= plan.diffs.length} onClick={() => setPage(page + 1)}>Next</button>
+            </div>
+          )}
 
           <div className="callout callout-ok">
             <ShieldCheck size={18} style={{ flexShrink: 0, marginTop: 2 }} />
             <p className="text-sm">
-              A full restore snapshot is captured automatically before applying. You can reverse this action in one click from Action History.
+              {dataMode === 'live' && plan.actionType === 'upload_cover'
+                ? 'Spotify cannot restore the old artwork. Save a copy before continuing.'
+                : 'Undo this edit in Action History. Restore the most recent edit first.'}
             </p>
           </div>
         </div>
@@ -108,7 +115,7 @@ export const DryRunModal: React.FC = () => {
             type="button"
             className="btn btn-primary"
             onClick={() => void confirmMutation()}
-            disabled={isMutating}
+            disabled={isMutating || !plan.diffs.length}
             data-testid="dry-run-confirm"
           >
             <CheckCircle2 size={16} />

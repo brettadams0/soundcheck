@@ -1,5 +1,5 @@
 import React, { useMemo, useRef } from 'react';
-import { ExternalLink, Play, X } from 'lucide-react';
+import { ExternalLink, X } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import { computeEntityStats } from '../engines/analyticsEngine';
 import { SleeveArt } from './SleeveArt';
@@ -14,7 +14,6 @@ export const EntityDetailDrawer: React.FC = () => {
     streams,
     library,
     liveAnalyticsData,
-    startAudition,
     openEntity,
     pendingMutation,
     activeWizardId,
@@ -23,7 +22,7 @@ export const EntityDetailDrawer: React.FC = () => {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const isTopOverlay = Boolean(activeEntity) && !pendingMutation && !activeWizardId && !historyOpen;
   useEscapeKey(isTopOverlay, closeEntity);
-  useDialogFocus(Boolean(activeEntity), panelRef);
+  useDialogFocus(isTopOverlay, panelRef);
 
   const stats = useMemo(() => {
     if (!activeEntity) return null;
@@ -47,6 +46,11 @@ export const EntityDetailDrawer: React.FC = () => {
   }, [activeEntity, library]);
 
   if (!activeEntity || !stats) return null;
+
+  const item = /^spotify:(track|episode):([a-zA-Z0-9]{22})$/.exec(resolvedUri);
+  const url = item ? `https://open.spotify.com/${item[1]}/${item[2]}`
+    : /^https:\/\/open\.spotify\.com\/(album|artist|show|playlist)\/[a-zA-Z0-9]{22}/.test(stats.spotifyUrl) ? stats.spotifyUrl
+    : `https://open.spotify.com/search/${encodeURIComponent(stats.title + ' ' + stats.subtitle)}`;
 
   const maxMonth = Math.max(1, ...stats.monthlySparkline.map((m) => m.minutes));
 
@@ -167,31 +171,8 @@ export const EntityDetailDrawer: React.FC = () => {
         </div>
 
         <div className="drawer-footer">
-          {(activeEntity.type === 'track' || activeEntity.type === 'episode') && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label={stats.subtitle ? `Audition ${stats.title} by ${stats.subtitle}` : `Audition ${stats.title}`}
-              onClick={() =>
-                startAudition({
-                  id: activeEntity.id,
-                  uri: resolvedUri,
-                  title: stats.title,
-                  subtitle: stats.subtitle,
-                  type: activeEntity.type === 'episode' ? 'episode' : 'track',
-                  durationMs: stats.durationMs ?? 210_000,
-                  spotifyUrl: stats.spotifyUrl,
-                  seed: stats.seed,
-                  imageUrl: stats.imageUrl,
-                })
-              }
-            >
-              <Play size={14} />
-              Audition
-            </button>
-          )}
           <a
-            href={stats.spotifyUrl}
+            href={url}
             target="_blank"
             rel="noopener noreferrer"
             className="btn btn-sm btn-ink"

@@ -1,3 +1,4 @@
+import { playlistSource } from '../engines/managementEngine';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
@@ -23,23 +24,11 @@ import {
 import { computeTasteCompatibility, decodeTasteCode, encodeTasteCode } from '../utils/tasteCode';
 import { downloadBlob, downloadTextFile, formatMinutesHuman } from '../utils/format';
 
-const SAMPLE_FRIEND_CODE = encodeTasteCode({
-  v: 1,
-  name: 'Maya (Tape Friend)',
-  chronotype: 'Twilight Tape Archivist',
-  persona: 'The Analog Crate Digger',
-  musicSharePct: 72,
-  obscurityScore: 58,
-  topArtists: ['Khruangbin', 'Four Tet', 'Alvvays', 'Cleo Sol', 'Radiohead', 'Jamie xx'],
-  topGenres: ['Electronic', 'Indie Rock', 'Neo-Soul', 'Ambient', 'Jazz'],
-  topShows: ['99% Invisible', 'Song Exploder', 'Search Engine', 'Decoder with Nilay Patel'],
-  sonic: [62, 74, 60, 50, 76, 84],
-});
-
 export const SharePage: React.FC = () => {
-  const { analytics, persona, profile, library, requestMutation, pushToast } = useSoundcheck();
+  const { uxMode, dataMode, liveAnalyticsScope, navigate, dateRange, contentFilter, analytics, persona, profile, library, requestMutation, pushToast } = useSoundcheck();
 
   // Audio Persona & Receipts state
+  const sourceTracks = playlistSource(library);
   const [showReceipts, setShowReceipts] = useState(true);
   const [showCritique, setShowCritique] = useState(false);
 
@@ -58,7 +47,7 @@ export const SharePage: React.FC = () => {
 
   // Zero-server Taste Code Compatibility state
   const myTasteCode = useMemo(() => encodeTasteCode(persona.tasteCodePayload), [persona]);
-  const [friendCodeInput, setFriendCodeInput] = useState(SAMPLE_FRIEND_CODE);
+  const [friendCodeInput, setFriendCodeInput] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
 
   const svgMarkup = useMemo(
@@ -88,13 +77,13 @@ export const SharePage: React.FC = () => {
       },
       {
         kicker: 'Slide 02 / 06 · Anchor Artist',
-        headline: analytics.topArtists[0]?.name ?? 'Your #1 Artist',
-        detail: `Held the top shelf with ${Math.round(analytics.topArtists[0]?.minutes ?? 0)} minutes across ${analytics.topArtists[0]?.streams ?? 0} spins. Followed by ${analytics.topArtists[1]?.name ?? '—'} and ${analytics.topArtists[2]?.name ?? '—'}.`,
+        headline: analytics.topArtists[0]?.name ?? 'No music in this selection',
+        detail: analytics.topArtists[0] ? `${formatMinutesHuman(analytics.topArtists[0].minutes)} across ${analytics.topArtists[0].streams} plays.` : 'Try a wider date range or include music in Analytics.',
       },
       {
         kicker: 'Slide 03 / 06 · Podcast Companion',
-        headline: analytics.topShows[0]?.name ?? 'Your #1 Podcast',
-        detail: `${Math.round(analytics.topShows[0]?.minutes ?? 0)} minutes listened across ${analytics.uniqueShows} distinct shows, with a ${analytics.podcastAnalytics.completionFunnel[3]?.pct ?? 80}% episode completion rate.`,
+        headline: analytics.topShows[0]?.name ?? 'No podcast plays in this selection',
+        detail: analytics.topShows[0] ? `${formatMinutesHuman(analytics.podcastMinutes)} across ${analytics.uniqueShows} shows.` : 'Include podcasts in Analytics or import your listening history.',
       },
       {
         kicker: 'Slide 04 / 06 · Diurnal Clock',
@@ -177,8 +166,8 @@ export const SharePage: React.FC = () => {
   };
 
   const blendCandidates = useMemo(
-    () => library.likedTracks.filter((t) => t.isAvailable && !t.id.includes('dup')),
-    [library.likedTracks],
+    () => sourceTracks.filter(t => t.isAvailable && !t.isLocal),
+    [sourceTracks],
   );
 
   const handleBuildBlendPlaylist = () => {
@@ -204,7 +193,7 @@ export const SharePage: React.FC = () => {
           : `Curate ${matchedTracks.length} shared-taste tracks for ${blendName}.`,
         targetName: blendName,
         warnings: usedFallback
-          ? ['No exact shared artist or genre matched your Liked Songs; using your top library picks as a starter mix.']
+          ? ['No shared artist or genre matched. The preview uses tracks from your library instead.']
           : [],
         actionType: 'create_blend',
         diffs: matchedTracks.map((t) => ({
@@ -225,18 +214,41 @@ export const SharePage: React.FC = () => {
   };
 
   const currentSlide = storySlides[slideIdx]!;
+  if (!analytics.totalStreams) {
+    return (
+      <section className="card stack-md" data-testid="share-empty">
+        <h1 className="page-title">Share Studio</h1>
+        <p>No plays in this selection. Choose another period in Analytics or import listening history to create a card.</p>
+        <div className="row-wrap">
+          <button className="btn btn-primary" onClick={() => navigate('/analytics')}>Change filters</button>
+          <button className="btn" onClick={() => navigate('/data')}>Import history</button>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <div className="stack-lg">
       <header className="page-header">
         <div>
           <h1 className="page-title">Share Studio</h1>
-          <p className="page-subtitle">
-            Review your listening persona with stats behind it, export crisp 2x PNG or SVG cards across 5 templates, step through a 6-slide summary, or compare taste codes with a friend.
-          </p>
+          {uxMode === 'guided' ? (
+            <p className="page-subtitle" data-testid="guided-hint">Choose a design and download your card, or compare favorite artists and shows with a friend.</p>
+          ) : (
+            <div className="power-tools" data-testid="power-tools">
+              <strong>Power</strong>
+              <button type="button" className="btn btn-sm" onClick={() => { void handleDownload2xPng() }}>{'Download PNG'}</button>
+              <button type="button" className="btn btn-sm" onClick={() => { handleDownloadSvg() }}>{'Save SVG'}</button>
+              <button type="button" className="btn btn-sm" onClick={() => { document.getElementById('story')?.focus() }}>{'Story deck'}</button>
+            </div>
+          )}
         </div>
       </header>
 
+      <button className="range-link" style={{ alignSelf: 'flex-start' }} onClick={() => navigate('/analytics')}>
+        {dataMode === 'live' && liveAnalyticsScope === 'live_api' ? 'Spotify estimates' : 'Imported plays'} · {({ '30d': '30 days', '6m': '6 months', '1y': '1 year', all: 'All time' })[dateRange]} · {contentFilter === 'all' ? 'Music and podcasts' : contentFilter}
+        <ArrowRight size={15} />
+      </button>
       {/* Audio Persona & Stats */}
       <section className="card stack-md" aria-labelledby="persona-heading">
         <div className="row-between" style={{ flexWrap: 'wrap' }}>
@@ -254,7 +266,7 @@ export const SharePage: React.FC = () => {
               onClick={() => setShowReceipts((v) => !v)}
               data-testid="toggle-receipts-btn"
             >
-              Show My Receipts
+              {showReceipts ? 'Hide stats' : 'Show stats'}
             </button>
             <button
               type="button"
@@ -264,7 +276,7 @@ export const SharePage: React.FC = () => {
               data-testid="toggle-critique-btn"
             >
               <MessageSquareQuote size={14} />
-              Friendly Liner-Note Critique
+              Read liner notes
             </button>
           </div>
         </div>
@@ -295,13 +307,13 @@ export const SharePage: React.FC = () => {
         )}
       </section>
 
-      {/* Shareable Artifact Studio (5 Templates x 4 Themes x 3 Aspect Ratios) */}
+      {/* Design your card (5 Templates x 4 Themes x 3 Aspect Ratios) */}
       <section className="grid-sidebar" aria-labelledby="artifact-studio-heading">
         <div className="card stack-md">
           <div>
             <div className="section-label">Print Press · 2x PNG &amp; SVG</div>
             <h2 id="artifact-studio-heading" className="card-title" style={{ marginTop: 4 }}>
-              Shareable Artifact Studio
+              Design your card
             </h2>
           </div>
 
@@ -442,7 +454,7 @@ export const SharePage: React.FC = () => {
           </div>
 
           <div
-            className="story-card"
+            id="story" className="story-card"
             data-testid="story-deck-card"
             tabIndex={0}
             role="region"
@@ -508,12 +520,12 @@ export const SharePage: React.FC = () => {
 
         <div className="card stack-md">
           <div>
-            <div className="section-label">Zero-Server Compatibility · Local Decode</div>
-            <h2 className="card-title">Shareable Taste Code &amp; Blend</h2>
+            <div className="section-label">Taste comparison</div>
+            <h2 className="card-title">Compare your taste with a friend</h2>
           </div>
 
           <div className="field">
-            <span className="field-label">Your Taste Code (safe to share publicly)</span>
+            <span className="field-label">Your Taste Code includes your display name, top artists, shows and genres. Share it with a friend to compare.</span>
             <div className="row">
               <input
                 type="text"
@@ -535,7 +547,7 @@ export const SharePage: React.FC = () => {
               Compare with Friend’s Taste Code
             </label>
             <input
-              id="friend-taste-code"
+              id="friend-taste-code" spellCheck={false} autoComplete="off"
               type="text"
               className="input font-mono text-xs"
               value={friendCodeInput}
@@ -578,16 +590,16 @@ export const SharePage: React.FC = () => {
                 </button>
               </div>
             </div>
-          ) : (
+          ) : friendCodeInput && (
             <div className="callout callout-warn row-between row-wrap">
               <span className="text-xs">Invalid Taste Code format. Must start with <code>SC1-</code>.</span>
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setFriendCodeInput(SAMPLE_FRIEND_CODE)}
+                onClick={() => setFriendCodeInput('')}
                 data-testid="reset-friend-code-btn"
               >
-                Load sample friend
+                Clear code
               </button>
             </div>
           )}

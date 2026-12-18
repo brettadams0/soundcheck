@@ -1,7 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ActionRecord,
-  AuditionItem,
   AuthState,
   ContentFilter,
   DataMode,
@@ -20,11 +19,10 @@ import type {
   UxMode,
   VirtualFolder,
 } from '../types/domain';
-import { buildDemoDataset } from '../data/demoSeed';
 import type { ISpotifyBackend, PlaybackState } from '../data/backend';
 import { DemoLocalBackend } from '../data/demoBackend';
 import { LiveSpotifyBackend, SpotifyApiError } from '../data/liveBackend';
-import { buildLiveAnalyticsStreams } from '../data/liveAnalytics';
+import { buildLiveAnalyticsStreams, enrichFollowedShowsFromEpisodes } from '../data/liveAnalytics';
 import { soundcheckDb } from '../data/db';
 import {
   clearStoredAuth,
@@ -48,6 +46,7 @@ export interface ToastMessage {
 }
 
 interface PendingMutation {
+  source: ISpotifyBackend;
   plan: DryRunPlan;
   execute: (backend: ISpotifyBackend) => Promise<void>;
 }
@@ -57,7 +56,7 @@ interface SoundcheckContextValue {
   navigate: (to: RoutePath) => void;
   dataMode: DataMode;
   switchDataMode: (mode: DataMode) => Promise<void>;
-  resetDemoStudio: () => void;
+  restoring: boolean;
 
   uxMode: UxMode;
   setUxMode: (mode: UxMode) => void;
@@ -123,13 +122,6 @@ interface SoundcheckContextValue {
   openEntity: (ref: EntityRef) => void;
   closeEntity: () => void;
 
-  // Embedded Audition Bar
-  auditionItem: AuditionItem | null;
-  auditionPlaying: boolean;
-  startAudition: (item: AuditionItem) => void;
-  toggleAuditionPlay: () => void;
-  closeAudition: () => void;
-
   // Active Guided Wizard trigger
   activeWizardId: string | null;
   openWizard: (id: string) => void;
@@ -150,14 +142,20 @@ function readHashRoute(): RoutePath {
 
 const SoundcheckContext = createContext<SoundcheckContextValue | null>(null);
 
+const exportProfile: UserProfile = {
+  accountId: 'local_export', displayName: 'Local Export', externalUrl: 'https://open.spotify.com/',
+};
+const emptyLibrary: LibrarySnapshot = {
+  likedTracks: [], playlists: [], followedShows: [], savedEpisodes: [], savedAlbums: [], followedArtists: [],
+};
+
 export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const initialDemo = useMemo(() => buildDemoDataset(), []);
-  const backendRef = useRef<ISpotifyBackend>(
-    new DemoLocalBackend(initialDemo.profile, initialDemo.library, 'demo'),
-  );
+  const [restoring, setRestoring] = useState(true);
+  const [initialBackend] = useState(() => new DemoLocalBackend(exportProfile, emptyLibrary, 'export'));
+  const backendRef = useRef<ISpotifyBackend>(initialBackend);
 
   const [route, setRoute] = useState<RoutePath>(readHashRoute);
-  const [dataMode, setDataMode] = useState<DataMode>('demo');
+  const [dataMode, setDataMode] = useState<DataMode>('empty');
   const [uxMode, setUxModeState] = useState<UxMode>(() => {
     try {
       return localStorage.getItem('soundcheck_ux_mode') === 'power' ? 'power' : 'guided';
@@ -175,10 +173,10 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [dateRange, setDateRange] = useState<DateRangeKey>('all');
   const [contentFilter, setContentFilter] = useState<ContentFilter>('all');
 
-  const [profile, setProfile] = useState<UserProfile>(initialDemo.profile);
-  const [streams, setStreams] = useState<StreamEvent[]>(initialDemo.streams);
-  const [library, setLibrary] = useState<LibrarySnapshot>(initialDemo.library);
-  const [inferences, setInferences] = useState<string[]>(initialDemo.inferences);
+  const [profile, setProfile] = useState<UserProfile>(exportProfile);
+  const [streams, setStreams] = useState<StreamEvent[]>([]);
+  const [library, setLibrary] = useState<LibrarySnapshot>(emptyLibrary);
+  const [inferences, setInferences] = useState<string[]>([]);
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
   const [hasExportVault, setHasExportVault] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
@@ -196,17 +194,15 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const [musicBrainzEnabled, setMusicBrainzEnabled] = useState(false);
 
-  const [folders, setFolders] = useState<VirtualFolder[]>(initialDemo.defaultFolders);
-  const [pinnedPlaylistIds, setPinnedPlaylistIds] = useState<string[]>(initialDemo.defaultPinned);
+  const [folders, setFolders] = useState<VirtualFolder[]>([]);
+  const [pinnedPlaylistIds, setPinnedPlaylistIds] = useState<string[]>([]);
 
   const [pendingMutation, setPendingMutation] = useState<PendingMutation | null>(null);
   const [isMutating, setIsMutating] = useState(false);
-  const [actionHistory, setActionHistory] = useState<ActionRecord[]>([]);
+  const [allActions, setActionHistory] = useState<ActionRecord[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const [activeEntity, setActiveEntity] = useState<EntityRef | null>(null);
-  const [auditionItem, setAuditionItem] = useState<AuditionItem | null>(null);
-  const [auditionPlaying, setAuditionPlaying] = useState(false);
   const [activeWizardId, setActiveWizardId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -312,27 +308,35 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         backend.getFollowedArtists(),
         backend.getSavedAlbums(),
       ]);
+    if (backend.mode === 'live') {
+      const loaded = new Map(library.playlists.map(p => [p.id, p]));
+      for (const pl of playlists) {
+        const previous = loaded.get(pl.id);
+        if (pl.itemsPending && !pl.readOnly && !previous?.itemsPending) {
+          try {
+            pl.items = await backend.getPlaylistItems(pl.id);
+            pl.itemsPending = false;
+          } catch {
+            pl.readOnly = true;
+          }
+        }
+      }
+    }
+    if (backend !== backendRef.current) return;
     setProfile(prof);
-    setLibrary((prev) => {
-      // Preserve already-hydrated playlist items when live /me/playlists omits inline tracks
-      const prevItemsById = new Map(prev.playlists.map((p) => [p.id, p.items]));
-      const mergedPlaylists = playlists.map((pl) =>
-        pl.items.length > 0 ? pl : { ...pl, items: prevItemsById.get(pl.id) ?? [] },
-      );
-      return {
-        likedTracks,
-        playlists: mergedPlaylists,
-        followedShows,
-        savedEpisodes,
-        followedArtists,
-        savedAlbums,
-      };
-    });
-  }, []);
+    const updated = { catalogTracks: library.catalogTracks, likedTracks, playlists, followedShows, savedEpisodes, followedArtists, savedAlbums };
+    setLibrary(updated);
+    if (backend.mode === 'export') {
+      const vault = await soundcheckDb.loadExportVault();
+      if (vault && backend === backendRef.current) await soundcheckDb.saveExportVault({ ...vault, library: updated });
+    }
+  }, [library.catalogTracks, library.playlists]);
 
   // Full live Spotify hydration: profile + library + playlist tracks + live analytics streams + playback
+  const syncGeneration = useRef(0);
   const hydrateLiveAccount = useCallback(
     async (live: LiveSpotifyBackend, preferHybridIfAvailable = true) => {
+      const generation = ++syncGeneration.current;
       setIsSyncingLive(true);
       const totalSteps = 8;
       let loadedCount = 0;
@@ -350,7 +354,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       try {
         report('Verifying Spotify account', 0);
         const prof = await live.getProfile();
-        setProfile(prof);
+
 
         report('Loading liked songs', 1);
         const likedTracks = await live.getLikedTracks((n) =>
@@ -385,10 +389,10 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         let hydratedCount = 0;
         for (let i = 0; i < hydratedPlaylists.length && hydratedCount < 8; i++) {
           const pl = hydratedPlaylists[i]!;
-          if (pl.items.length === 0) {
+          if (pl.itemsPending) {
             try {
               const items = await live.getPlaylistItems(pl.id);
-              hydratedPlaylists[i] = { ...pl, items };
+              hydratedPlaylists[i] = { ...pl, items, itemsPending: false };
               hydratedCount++;
               setSyncProgress({
                 stage: `Loading playlist tracks (${hydratedCount}/${Math.min(8, hydratedPlaylists.length)})`,
@@ -400,7 +404,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               if (err instanceof SpotifyApiError && err.code === 'QUOTA_EXCEEDED') {
                 throw err;
               }
-              // Non-fatal on individual inaccessible playlists
+              hydratedPlaylists[i] = { ...pl, readOnly: true };
             }
           }
         }
@@ -413,27 +417,42 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           followedArtists,
           savedAlbums,
         };
-        setLibrary(nextLibrary);
+
 
         report('Fetching recent plays & top charts', 5);
-        const liveAnalytics = await live.getLiveAnalyticsData((p) => {
-          setSyncProgress({
-            stage: p.stage,
-            completedSteps: 5 + Math.min(2, p.completedSteps),
-            totalSteps,
-            itemsLoaded: loadedCount + p.itemsLoaded,
-          });
-        });
-        setLiveAnalyticsData(liveAnalytics);
+        const liveAnalytics = await live.getLiveAnalyticsData(
+          (p) => {
+            setSyncProgress({
+              stage: p.stage,
+              completedSteps: 5 + Math.min(2, p.completedSteps),
+              totalSteps,
+              itemsLoaded: loadedCount + p.itemsLoaded,
+            });
+          },
+          followedShows,
+        );
+
+
+        const enrichedShows = enrichFollowedShowsFromEpisodes(
+          followedShows,
+          liveAnalytics.showEpisodes ?? [],
+        );
+        const enrichedLibrary: LibrarySnapshot =
+          enrichedShows === followedShows ? nextLibrary : { ...nextLibrary, followedShows: enrichedShows };
+
 
         // Build live streams, or combine with Export Vault in Hybrid Mode if present
         const vault = await soundcheckDb.loadExportVault();
+        if (generation !== syncGeneration.current) return;
+        setLiveAnalyticsData(liveAnalytics);
+        setProfile(prof);
+        setLibrary(enrichedLibrary);
         if (vault && vault.streams.length > 0 && preferHybridIfAvailable) {
           setStreams(vault.streams);
           setInferences(vault.inferences);
           setLiveAnalyticsScopeState('hybrid_export');
         } else {
-          const liveStreams = buildLiveAnalyticsStreams(liveAnalytics, nextLibrary);
+          const liveStreams = buildLiveAnalyticsStreams(liveAnalytics, enrichedLibrary);
           setStreams(liveStreams);
           setInferences([]);
           setLiveAnalyticsScopeState('live_api');
@@ -449,11 +468,13 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         // Optional live currently-playing state (204 safe)
         try {
           const pb = await live.getPlaybackState();
+          if (generation !== syncGeneration.current) return;
           setLivePlayback(pb);
         } catch {
           setLivePlayback(null);
         }
 
+        if (generation !== syncGeneration.current) return;
         report('Spotify library synced', totalSteps);
         backendRef.current = live;
         setDataMode('live');
@@ -471,14 +492,15 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (backend.mode !== 'live') return;
     try {
       const items = await backend.getPlaylistItems(playlistId);
+      if (backend !== backendRef.current) return;
       setLibrary((prev) => ({
         ...prev,
-        playlists: prev.playlists.map((pl) => (pl.id === playlistId ? { ...pl, items } : pl)),
+        playlists: prev.playlists.map((pl) => (pl.id === playlistId ? { ...pl, items, itemsPending: false } : pl)),
       }));
     } catch (err) {
-      if (err instanceof SpotifyApiError && err.code === 'QUOTA_EXCEEDED') {
-        pushToast(err.message);
-      }
+      if (backend !== backendRef.current) return;
+      pushToast(err instanceof Error ? err.message : 'Unable to load this playlist.');
+      setLibrary(prev => ({ ...prev, playlists: prev.playlists.map(p => p.id === playlistId ? { ...p, readOnly: true } : p) }));
     }
   }, [pushToast]);
 
@@ -506,6 +528,19 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   }, [dataMode]);
 
+  const openExport = useCallback((vault: NonNullable<Awaited<ReturnType<typeof soundcheckDb.loadExportVault>>>) => {
+    syncGeneration.current++;
+    backendRef.current = new DemoLocalBackend(exportProfile, vault.library, 'export');
+    setProfile(exportProfile);
+    setStreams(vault.streams);
+    setLibrary(vault.library);
+    setInferences(vault.inferences);
+    setImportSummary(vault.importSummary);
+    setLivePlayback(null);
+    setLiveAnalyticsData(null);
+    setDataMode('export');
+  }, []);
+
   // Hydrate persisted vault, folders, pins, action history, PKCE callback & persistent live session on mount
   useEffect(() => {
     let active = true;
@@ -521,9 +556,11 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setHasExportVault(true);
         setImportSummary(vault.importSummary);
       }
-      if (savedFolders && savedFolders.length > 0) setFolders(savedFolders);
-      if (savedPins) setPinnedPlaylistIds(savedPins);
-      if (savedHistory) setActionHistory(savedHistory);
+      // Earlier releases saved the three starter folders alongside personal folders.
+      if (savedFolders) setFolders(savedFolders.filter(folder =>
+        !['fld_daily', 'fld_moods', 'fld_archive'].includes(folder.id)));
+      if (savedPins) setPinnedPlaylistIds(savedPins.filter(id => vault?.library.playlists.some(pl => pl.id === id) || /^[a-zA-Z0-9]{22}$/.test(id)));
+      if (savedHistory) setActionHistory(savedHistory.filter(record => record.scope));
 
       const callbackAuth = await handleOAuthCallbackIfPresent();
       if (!active) return;
@@ -573,16 +610,19 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             authRef.current = errored;
             setAuth(errored);
           }
-          // Safely stay in sample mode
-          backendRef.current = new DemoLocalBackend(initialDemo.profile, initialDemo.library, 'demo');
-          setDataMode('demo');
         }
+      } else if (vault && !callbackAuth) {
+        openExport(vault);
       }
-    })();
+    })().catch(() => {
+      if (active) pushToast('Could not restore the session. Sign in or import your files again.');
+    }).finally(() => {
+      if (active) setRestoring(false);
+    });
     return () => {
       active = false;
     };
-  }, [createLiveBackendInstance, hydrateLiveAccount, initialDemo, performTokenRefresh, pushToast]);
+  }, [createLiveBackendInstance, hydrateLiveAccount, openExport, performTokenRefresh, pushToast]);
 
   const setLiveAnalyticsScope = useCallback(
     async (scope: LiveAnalyticsScope) => {
@@ -612,20 +652,6 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const switchDataMode = useCallback(
     async (target: DataMode) => {
-      if (target === 'demo') {
-        const fresh = buildDemoDataset();
-        backendRef.current = new DemoLocalBackend(fresh.profile, fresh.library, 'demo');
-        setProfile(fresh.profile);
-        setStreams(fresh.streams);
-        setLibrary(fresh.library);
-        setInferences(fresh.inferences);
-        setLiveAnalyticsData(null);
-        setLivePlayback(null);
-        setDataMode('demo');
-        pushToast('Switched to sample library.');
-        return;
-      }
-
       if (target === 'export') {
         const vault = await soundcheckDb.loadExportVault();
         if (!vault) {
@@ -633,19 +659,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           pushToast('Drop your Spotify export ZIP or JSON files to inspect your archive.');
           return;
         }
-        const expProfile: UserProfile = {
-          accountId: 'local_export',
-          displayName: 'Local Export',
-          externalUrl: 'https://open.spotify.com/',
-        };
-        backendRef.current = new DemoLocalBackend(expProfile, vault.library, 'export');
-        setProfile(expProfile);
-        setStreams(vault.streams);
-        setLibrary(vault.library);
-        setInferences(vault.inferences);
-        setImportSummary(vault.importSummary);
-        setLivePlayback(null);
-        setDataMode('export');
+        openExport(vault);
         pushToast(`Loaded local export (${vault.streams.length.toLocaleString()} streams).`);
         return;
       }
@@ -669,7 +683,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         }
       }
     },
-    [createLiveBackendInstance, hasExportVault, hydrateLiveAccount, navigate, pushToast],
+    [createLiveBackendInstance, hasExportVault, hydrateLiveAccount, navigate, openExport, pushToast],
   );
 
   const refreshLiveSync = useCallback(async () => {
@@ -682,20 +696,23 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, [dataMode, hydrateLiveAccount, liveAnalyticsScope, pushToast]);
 
-  const resetDemoStudio = useCallback(() => {
-    const fresh = buildDemoDataset();
-    backendRef.current = new DemoLocalBackend(fresh.profile, fresh.library, 'demo');
-    setProfile(fresh.profile);
-    setStreams(fresh.streams);
-    setLibrary(fresh.library);
-    setInferences(fresh.inferences);
+  const clearWorkspace = useCallback(() => {
+    syncGeneration.current++;
+    backendRef.current = initialBackend;
+    setProfile(exportProfile);
+    setLibrary(emptyLibrary);
+    setStreams([]);
+    setInferences([]);
+    setImportError(null);
     setLiveAnalyticsData(null);
     setLivePlayback(null);
-    setDataMode('demo');
-    setActionHistory([]);
-    void soundcheckDb.saveActionHistory([]);
-    pushToast('Sample library reset.');
-  }, [pushToast]);
+    setDataMode('empty');
+    setActiveEntity(null);
+    setActiveWizardId(null);
+    setHistoryOpen(false);
+    setPendingMutation(null);
+    navigate('/');
+  }, [initialBackend, navigate]);
 
   const importFiles = useCallback(
     async (files: File[]) => {
@@ -704,7 +721,15 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setImportError(null);
       try {
         const parsed = await parseSpotifyExportFiles(files);
-        if (parsed.streams.length === 0 && parsed.library.likedTracks.length === 0) {
+        if (
+          parsed.streams.length === 0 &&
+          parsed.library.playlists.length === 0 &&
+          parsed.library.savedAlbums.length === 0 &&
+          parsed.library.followedArtists.length === 0 &&
+          parsed.library.likedTracks.length === 0 &&
+          parsed.library.followedShows.length === 0 &&
+          parsed.library.savedEpisodes.length === 0
+        ) {
           throw new Error(
             'No recognized Spotify streaming history or library JSON records were found in the selected file(s).',
           );
@@ -718,7 +743,12 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setHasExportVault(true);
         setImportSummary(parsed.summary);
 
-        if (dataMode === 'live') {
+        if (dataMode === 'live' && !parsed.streams.length) {
+          setLiveAnalyticsScopeState('live_api');
+          setInferences([]);
+          if (liveAnalyticsData) setStreams(buildLiveAnalyticsStreams(liveAnalyticsData, library));
+          pushToast('Library saved locally. Open Local Export in Data to review it.');
+        } else if (dataMode === 'live') {
           // Stay signed in to Spotify and automatically activate Hybrid Mode!
           setStreams(parsed.streams);
           setInferences(parsed.inferences);
@@ -727,17 +757,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             `Hybrid mode active: combined ${parsed.summary.totalEventsKept.toLocaleString()} archived streams with your live Spotify account.`,
           );
         } else {
-          const expProfile: UserProfile = {
-            accountId: 'local_export',
-            displayName: 'Local Export',
-            externalUrl: 'https://open.spotify.com/',
-          };
-          backendRef.current = new DemoLocalBackend(expProfile, parsed.library, 'export');
-          setProfile(expProfile);
-          setStreams(parsed.streams);
-          setLibrary(parsed.library);
-          setInferences(parsed.inferences);
-          setDataMode('export');
+          openExport({ ...parsed, importSummary: parsed.summary });
           pushToast(
             `Imported ${parsed.summary.totalEventsKept.toLocaleString()} streams (PII stripped before saving).`,
           );
@@ -748,16 +768,18 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setIsImporting(false);
       }
     },
-    [dataMode, pushToast],
+    [dataMode, openExport, pushToast, library, liveAnalyticsData],
   );
 
   const purgeVault = useCallback(async () => {
     await soundcheckDb.purgeAll();
+    setFolders([]);
+    setPinnedPlaylistIds([]);
     setHasExportVault(false);
     setImportSummary(null);
     setActionHistory([]);
     if (dataMode === 'export') {
-      resetDemoStudio();
+      clearWorkspace();
     } else if (dataMode === 'live' && liveAnalyticsScope === 'hybrid_export') {
       if (liveAnalyticsData) {
         setStreams(buildLiveAnalyticsStreams(liveAnalyticsData, library));
@@ -767,7 +789,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } else {
       pushToast('Local browser vault cleared.');
     }
-  }, [dataMode, library, liveAnalyticsData, liveAnalyticsScope, pushToast, resetDemoStudio]);
+  }, [dataMode, library, liveAnalyticsData, liveAnalyticsScope, pushToast, clearWorkspace]);
 
   const setClientId = useCallback((id: string) => {
     saveClientId(id);
@@ -799,10 +821,10 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setLiveAnalyticsData(null);
     setLivePlayback(null);
     if (dataMode === 'live') {
-      resetDemoStudio();
+      clearWorkspace();
     }
     pushToast('Signed out of Spotify.');
-  }, [dataMode, pushToast, resetDemoStudio]);
+  }, [dataMode, pushToast, clearWorkspace]);
 
   // Folders & Pinning
   const createFolder = useCallback((name: string) => {
@@ -838,10 +860,13 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
   }, []);
 
+  const scope = [dataMode, profile.accountId, dataMode === 'export' ? importSummary?.importedAt : ''].join('/');
+  const actionHistory = allActions.filter(record => record.scope === scope);
+
   // Universal Dry-Run Diff -> Snapshot -> Execute -> Undo pipeline
   const requestMutation = useCallback(
     (plan: DryRunPlan, execute: (backend: ISpotifyBackend) => Promise<void>) => {
-      setPendingMutation({ plan, execute });
+      setPendingMutation({ plan, execute, source: backendRef.current });
     },
     [],
   );
@@ -852,20 +877,42 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const confirmMutation = useCallback(async () => {
     if (!pendingMutation || isMutating) return;
-    setIsMutating(true);
     const backend = backendRef.current;
-    const beforeSnapshot = backend.captureSnapshot();
+    if (pendingMutation.source !== backend || isSyncingLive) {
+      setPendingMutation(null);
+      pushToast('Library changed or still loading. Preview again after sync.');
+      return;
+    }
+    setIsMutating(true);
+    const beforeSnapshot = backend.mode === 'live' ? { ...emptyLibrary } : backend.captureSnapshot();
+    // The immutable catalog can be large and is not part of an edit.
+    delete beforeSnapshot.catalogTracks;
+    const liveUndo = backend instanceof LiveSpotifyBackend ? backend.beginChanges() : undefined;
+    let failure = '';
     try {
-      await pendingMutation.execute(backend);
-      await syncFromBackend(backend);
-
+      try {
+        await pendingMutation.execute(backend);
+      } catch (err) {
+        if (!liveUndo || !(liveUndo.orders.length || liveUndo.removedUris.length || liveUndo.created.length)) throw err;
+        failure = err instanceof Error ? err.message : 'Write interrupted';
+      }
+      if (liveUndo && pendingMutation.plan.actionType === 'upload_cover') {
+        setPendingMutation(null);
+        pushToast('Cover uploaded. Spotify does not support restoring previous artwork.');
+        await syncFromBackend(backend);
+        return;
+      }
       const record: ActionRecord = {
         id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         timestamp: new Date().toISOString(),
-        title: pendingMutation.plan.title,
+        scope,
+        liveUndo,
+        title: (failure ? 'Partial edit · ' : '') + pendingMutation.plan.title,
         summary: pendingMutation.plan.summary,
         actionType: pendingMutation.plan.actionType,
-        itemsAffected: pendingMutation.plan.diffs.length,
+        itemsAffected: failure && liveUndo
+          ? liveUndo.removedUris.length + liveUndo.created.length + liveUndo.orders.length
+          : pendingMutation.plan.diffs.length,
         beforeSnapshot,
         undone: false,
       };
@@ -875,29 +922,48 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return next;
       });
       setPendingMutation(null);
-      pushToast(`${record.title} applied.`, record.id);
+      pushToast(failure ? 'Partial edit. Undo the completed changes. ' + failure : record.title + ' applied.', record.id);
+      await syncFromBackend(backend);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Mutation failed.');
+      setPendingMutation(null);
+      pushToast(err instanceof Error ? err.message : 'Edit failed. Refresh the library before retrying.');
     } finally {
+      if (backend instanceof LiveSpotifyBackend) backend.endChanges();
       setIsMutating(false);
     }
-  }, [isMutating, pendingMutation, pushToast, syncFromBackend]);
+  }, [isMutating, isSyncingLive, pendingMutation, pushToast, scope, syncFromBackend]);
 
   const undoAction = useCallback(
     async (actionId: string) => {
       const target = actionHistory.find((a) => a.id === actionId);
-      if (!target || target.undone) return;
+      if (!target || target.undone || isMutating || isSyncingLive) return;
+      if (target !== actionHistory.find(a => !a.undone)) {
+        pushToast('Undo newer edits first in Action History.');
+        return;
+      }
       const backend = backendRef.current;
-      await backend.restoreSnapshot(target.beforeSnapshot);
-      await syncFromBackend(backend);
-      setActionHistory((prev) => {
-        const next = prev.map((a) => (a.id === actionId ? { ...a, undone: true } : a));
-        void soundcheckDb.saveActionHistory(next);
-        return next;
-      });
-      pushToast(`Restored snapshot before "${target.title}".`);
+      setIsMutating(true);
+      try {
+        if (backend instanceof LiveSpotifyBackend) {
+          if (!target.liveUndo) throw new Error('No matching live edit found.');
+          await backend.undoChanges(target.liveUndo);
+        } else {
+          await backend.restoreSnapshot({ ...target.beforeSnapshot, catalogTracks: library.catalogTracks });
+        }
+        setActionHistory((prev) => {
+          const next = prev.map((a) => (a.id === actionId ? { ...a, undone: true } : a));
+          void soundcheckDb.saveActionHistory(next);
+          return next;
+        });
+        pushToast('Restored snapshot before ' + target.title + '.');
+        await syncFromBackend(backend);
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Restore failed. Refresh and try again.');
+      } finally {
+        setIsMutating(false);
+      }
     },
-    [actionHistory, pushToast, syncFromBackend],
+    [actionHistory, isMutating, isSyncingLive, library.catalogTracks, pushToast, syncFromBackend],
   );
 
   const useLiveTopRankings = dataMode === 'live' && liveAnalyticsScope === 'live_api';
@@ -917,26 +983,12 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const persona = useMemo(() => buildAudioPersona(analytics, profile), [analytics, profile]);
 
-  const startAudition = useCallback((item: AuditionItem) => {
-    setAuditionItem(item);
-    setAuditionPlaying(true);
-  }, []);
-
-  const toggleAuditionPlay = useCallback(() => {
-    setAuditionPlaying((p) => !p);
-  }, []);
-
-  const closeAudition = useCallback(() => {
-    setAuditionPlaying(false);
-    setAuditionItem(null);
-  }, []);
-
   const value: SoundcheckContextValue = {
     route,
     navigate,
     dataMode,
     switchDataMode,
-    resetDemoStudio,
+    restoring,
     uxMode,
     setUxMode,
     theme,
@@ -990,11 +1042,6 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     activeEntity,
     openEntity: setActiveEntity,
     closeEntity: () => setActiveEntity(null),
-    auditionItem,
-    auditionPlaying,
-    startAudition,
-    toggleAuditionPlay,
-    closeAudition,
     activeWizardId,
     openWizard: setActiveWizardId,
     closeWizard: () => setActiveWizardId(null),

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { GenreSeriesPoint } from '../../engines/analyticsEngine';
+import { formatMinutesHuman } from '../../utils/format';
 
 interface GenreStreamgraphProps {
   genres: string[];
@@ -123,7 +124,7 @@ export const GenreStreamgraph: React.FC<GenreStreamgraphProps> = ({ genres, seri
               onBlur={() => setActiveGenre(null)}
               style={{ cursor: 'pointer', outline: 'none' }}
             >
-              <title>{`${titleCase(layer.genre)} — ${layer.totalMinutes}m total (peak ${layer.peakPeriod}: ${layer.peakVal}m)`}</title>
+              <title>{`${titleCase(layer.genre)} — ${formatMinutesHuman(layer.totalMinutes)} total (peak ${layer.peakPeriod}: ${formatMinutesHuman(layer.peakVal)})`}</title>
             </path>
           );
         })}
@@ -166,7 +167,7 @@ export const GenreStreamgraph: React.FC<GenreStreamgraphProps> = ({ genres, seri
         </div>
         <span className="font-mono text-xs muted">
           {focused
-            ? `${titleCase(focused.genre)}: ${focused.totalMinutes}m · peak ${focused.peakPeriod} (${focused.peakVal}m)`
+            ? `${titleCase(focused.genre)}: ${formatMinutesHuman(focused.totalMinutes)} · peak ${focused.peakPeriod} (${formatMinutesHuman(focused.peakVal)})`
             : 'Hover or click a genre band to isolate'}
         </span>
       </div>

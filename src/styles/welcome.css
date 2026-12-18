@@ -1,0 +1,83 @@
+[data-empty=true] { padding: 0 }
+[data-empty=true] .top-header { top: 0; height: auto }
+[data-empty=true] .top-header-inner { display: flex; min-height: 64px }
+[data-empty=true] .main-content:has(.welcome) { display: grid; align-items: center }
+.welcome {
+  display: grid;
+  position: relative;
+  grid-template-columns: .96fr 1.04fr;
+  align-items: center;
+  gap: 6%;
+  padding: 4% 3%;
+}
+.welcome-copy { grid-area: 1 / 1; max-width: 560px }
+.welcome h1 {
+  font: 750 clamp(3rem,5.45vw,4.85rem)/1.02 var(--font-display);
+  letter-spacing: -.065em;
+  margin: 0;
+}
+.welcome em { color: var(--accent-brand); font: inherit }
+.welcome p { font-size: clamp(1rem,1.45vw,1.2rem); line-height: 1.56; color: var(--ink-secondary); max-width: 42ch; margin: 22px 0 28px }
+.welcome-actions { display: flex; gap: 10px; flex-wrap: wrap }
+.welcome-actions .btn { font-size: .97rem; min-height: 50px; padding: 12px 18px; border-radius: 10px; gap: 10px }
+.welcome-actions .btn-ink { background: var(--accent-brand); color: var(--ink-inverse); border-color: transparent }
+.welcome-actions .btn-ink:hover:not(:disabled) { background: var(--accent-brand-hover) }
+.welcome [role=alert] { color: var(--status-danger); font-size: 1rem; margin: 10px 0; overflow-wrap: anywhere }
+.privacy-note { display: flex; gap: 7px; align-items: center; margin: 16px 0 24px; font-size: .9rem; color: var(--ink-muted) }
+.welcome summary { cursor: pointer; list-style: none; font-weight: 600; display: flex; align-items: center; gap: 10px; min-height: 44px }
+.welcome summary::-webkit-details-marker { display: none }
+.welcome summary svg { transition: transform .24s }
+.welcome details[open] svg:first-child { transform: rotate(180deg) }
+.welcome details p { font-size: 1rem; margin: 8px 0 14px }
+.welcome details a { text-decoration: underline }
+.drop-mask { position: absolute; inset: 0; display: grid; place-items: center; border: 2px dashed var(--accent-brand); pointer-events: none; background: var(--bg-surface); font-size: 1.2rem; border-radius: 18px }
+.welcome-art { container-type: inline-size; position: relative; aspect-ratio: 1.28; isolation: isolate; user-select: none }
+.pressing { position: absolute; inset: 0; transform: rotate(-8deg); }
+.pressing .record { top: 50%; width: 60%; right: -2%; border-width: 2px }
+.pressing .record-label { font-size: 5cqw; background-color: #fa774d }
+.jacket {
+  position: absolute;
+  overflow: hidden;
+  inset: 10% auto auto 2%;
+  width: 62%;
+  aspect-ratio: 1;
+  background: #fa7143;
+  color: #112b30;
+  border-radius: 1%;
+  box-shadow: -1px 2px 2px #512c1770, -6px 14px 22px #2b171635, inset 2px 1px 2px #ffffff75;
+}
+.jacket::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(95deg, #fffcdd1f, transparent 34%, #0001), repeating-linear-gradient(0deg,transparent 0 2px,#45190009 2px 3px);
+  box-shadow: inset -5px 0 10px #531e1520;
+}
+.jacket-imprint, .jacket-edition { position: absolute; left: 7%; z-index: 1; display: flex; align-items: center }
+.jacket-imprint { top: 5%; font: 800 5.4cqw/1 var(--font-display); letter-spacing: -.06em; gap: 1.3cqw }
+.jacket-imprint svg { width: 5cqw; height: 5cqw; stroke-width: 2.8 }
+.jacket-edition { bottom: 6%; font: 600 1.7cqw var(--font-mono); color: #fff1d0; letter-spacing: .1em }
+.grooves { position: absolute; inset: 0; background: radial-gradient(circle at 19% 107%, #12292c 0 37%, transparent 37.2%), repeating-radial-gradient(circle at 19% 107%,#ffdb9e 0 2.15cqw,#143835 2.2cqw 4.4cqw,#65bda6 4.5cqw 6.6cqw,#143835 6.7cqw 8.8cqw); clip-path: circle(81% at 19% 107%) }
+@media (prefers-reduced-motion: no-preference) {
+  .pressing { animation: sleeve-in .75s var(--ease-out) backwards }
+  .pressing .record { animation: slide-disc 1s .18s var(--ease-out) backwards; transition: translate .45s var(--ease-out) }
+  .pressing .record-label { animation: cue 1.3s .15s var(--ease-out) backwards }
+  .welcome-art:hover .record { translate: 3% 0 }
+  .welcome-copy > * { animation: reveal .52s var(--ease-out) backwards }
+  .welcome-copy > p { animation-delay: .07s }
+  .welcome-actions, .welcome-copy details, .privacy-note { animation-delay: .15s }
+}
+@keyframes slide-disc { from { transform: translate(-48%, -50%) } }
+@keyframes sleeve-in { from { opacity: 0; transform: rotate(-2deg) translateY(18px) } }
+@media (max-width: 1080px) {
+  .welcome { padding: 4% 1%; gap: 3% }
+  .welcome-actions { flex-direction: column }
+}
+@media (max-width: 760px) {
+  .welcome { display: flex; flex-direction: column; gap: 24px; padding: 12px 10px 0 }
+  .welcome-art { width: min(75%, 305px) }
+  .welcome-copy { width: 100%; max-width: 450px }
+  .welcome h1 { font-size: clamp(2.45rem,11vw,3.5rem) }
+  .welcome p { margin: 14px 0 20px }
+  .privacy-note { margin: 14px 0 10px; font-size: .84rem }
+  .welcome summary { font-size: .94rem }
+  .pressing .record-label { box-shadow: 0 0 0 1.5cqw #101518 }
+}

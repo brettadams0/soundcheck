@@ -1,3 +1,5 @@
+import { SpotifyLink } from '../components/SpotifyLink';
+import { useStaleLikes } from '../utils/useStaleLikes';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowDown,
@@ -10,7 +12,6 @@ import {
   ImagePlus,
   ListPlus,
   Pin,
-  Play,
   Plus,
   Shuffle,
   Sliders,
@@ -31,12 +32,12 @@ import {
   exportPlaylistAsCsv,
   exportPlaylistAsMarkdown,
   findOrphanedLikes,
-  findStaleLikedTracks,
   findUnavailableItems,
   parseReimportUris,
   recommendPerfectFitMusic,
   splitPlaylistBuckets,
   trueShuffleWithArtistSpread,
+  playlistSource,
 } from '../engines/managementEngine';
 import { SleeveArt } from '../components/SleeveArt';
 import { downloadTextFile, formatDurationMs, formatRelativeDays } from '../utils/format';
@@ -49,6 +50,7 @@ export const WorkbenchPage: React.FC = () => {
     streams,
     analytics,
     dataMode,
+    liveAnalyticsScope,
     loadPlaylistItems,
     uxMode,
     setUxMode,
@@ -59,10 +61,10 @@ export const WorkbenchPage: React.FC = () => {
     togglePinPlaylist,
     requestMutation,
     openEntity,
-    startAudition,
     pushToast,
   } = useSoundcheck();
 
+  const sourceTracks = playlistSource(library);
   const [tab, setTab] = useState<WorkbenchTab>('curator');
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>(
     () => library.playlists[0]?.id ?? '',
@@ -95,8 +97,8 @@ export const WorkbenchPage: React.FC = () => {
 
   // Sonic Bridge state
   const availableTracks = useMemo(
-    () => library.likedTracks.filter((t) => t.isAvailable && !t.id.includes('dup')),
-    [library.likedTracks],
+    () => sourceTracks.filter(t => t.isAvailable && !t.isLocal),
+    [sourceTracks],
   );
   const [bridgeStartId, setBridgeStartId] = useState<string>(() => availableTracks[0]?.id ?? '');
   const [bridgeEndId, setBridgeEndId] = useState<string>(
@@ -153,14 +155,13 @@ export const WorkbenchPage: React.FC = () => {
   }, [selectedPlaylist, sortBy]);
 
   // Derived analyses
-  const staleLiked = useMemo(
-    () => findStaleLikedTracks(library.likedTracks, streams, staleMonths, 6),
-    [library.likedTracks, streams, staleMonths],
-  );
-  const dupes = useMemo(() => {
+  const { candidates: staleLiked, note: staleNote } = useStaleLikes(staleMonths);
+  const [includeEditions, setIncludeEditions] = useState(false);
+  const matches = useMemo(() => {
     if (dedupeScope === 'liked') return detectTrackDuplicates(library.likedTracks);
     return selectedPlaylist ? detectPlaylistDuplicates(selectedPlaylist.items) : [];
   }, [dedupeScope, library.likedTracks, selectedPlaylist]);
+  const dupes = includeEditions ? matches : matches.filter(m => m.layer !== 'fuzzy');
   const orphanedLikes = useMemo(
     () => findOrphanedLikes(library.likedTracks, library.playlists),
     [library.likedTracks, library.playlists],
@@ -173,12 +174,12 @@ export const WorkbenchPage: React.FC = () => {
   );
 
   const smartMatches = useMemo(
-    () => evaluateSmartRules(library.likedTracks, streams, { combinator, conditions, limit: 40 }),
-    [library.likedTracks, streams, combinator, conditions],
+    () => evaluateSmartRules(sourceTracks, streams, { combinator, conditions, limit: 40 }),
+    [sourceTracks, streams, combinator, conditions],
   );
 
   const diffResult = useMemo(() => {
-    if (!selectedPlaylist || !comparePlaylist) return null;
+    if (!selectedPlaylist || !comparePlaylist || selectedPlaylist.itemsPending || comparePlaylist.itemsPending) return null;
     return diffPlaylists(selectedPlaylist, comparePlaylist);
   }, [selectedPlaylist, comparePlaylist]);
 
@@ -290,7 +291,7 @@ export const WorkbenchPage: React.FC = () => {
         targetName: selectedPlaylist.name,
         warnings: [],
         actionType: 'shuffle_playlist',
-        diffs: shuffled.slice(0, 15).map((item, idx) => ({
+        diffs: shuffled.map((item, idx) => ({
           op: 'move',
           label: `#${idx + 1} ${item.track?.name ?? item.episode?.name ?? item.uri}`,
           detail: item.track?.artistNames[0] ?? item.episode?.showName ?? '',
@@ -313,7 +314,7 @@ export const WorkbenchPage: React.FC = () => {
         targetName: selectedPlaylist.name,
         warnings: [],
         actionType: 'sort_playlist',
-        diffs: sortedItems.slice(0, 12).map((item, i) => ({
+        diffs: sortedItems.map((item, i) => ({
           op: 'move',
           label: `#${i + 1} ${item.track?.name ?? item.episode?.name ?? item.uri}`,
           detail: `Sorted by ${sortBy}`,
@@ -413,9 +414,16 @@ export const WorkbenchPage: React.FC = () => {
       <header className="page-header">
         <div>
           <h1 className="page-title">Music &amp; Playlist Workbench</h1>
-          <p className="page-subtitle">
-            Reorder and deduplicate playlists, prune stale liked songs, shuffle with artist spacing, and build rule-based mixes — always previewed with a dry-run diff and undo snapshot.
-          </p>
+          {uxMode === 'guided' ? (
+            <p className="page-subtitle" data-testid="guided-hint">Pick a playlist, then choose a tool. You can review each change before saving it.</p>
+          ) : (
+            <div className="power-tools" data-testid="power-tools">
+              <strong>Power</strong>
+              <button type="button" className="btn btn-sm" onClick={() => { setTab('cleanup'); setDedupeScope('liked') }}>{'Check likes'}</button>
+              <button type="button" className="btn btn-sm" onClick={() => { setTab('ops') }}>{'Compare lists'}</button>
+              <button type="button" className="btn btn-sm" onClick={() => { setTab('smart') }}>{'Rule editor'}</button>
+            </div>
+          )}
         </div>
         <div className="page-actions">
           <div className="tabs" role="tablist" aria-label="Workbench sections">
@@ -445,7 +453,7 @@ export const WorkbenchPage: React.FC = () => {
         {/* Left Sidebar: Virtual Folders, Pinning & Playlist Shelf */}
         <aside className="card stack-md" aria-label="Playlist shelf and folders">
           <div className="stack-sm">
-            <div className="section-label">Local Virtual Folders</div>
+            <div className="section-label">Playlist folders</div>
             <div className="row-wrap">
               <button
                 type="button"
@@ -532,14 +540,17 @@ export const WorkbenchPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="data-list" style={{ maxHeight: 460, overflowY: 'auto' }}>
+          <div className="data-list" style={{ maxHeight: 'var(--shelf-height, 460px)', overflowY: 'auto' }}>
             {visiblePlaylists.map((pl) => {
               const health = analytics.playlistHealth.find((h) => h.playlistId === pl.id);
               const isSelected = selectedPlaylist?.id === pl.id;
               const isPinned = pinnedPlaylistIds.includes(pl.id);
               const selectThisPlaylist = () => {
                 setSelectedPlaylistId(pl.id);
-                if (dataMode === 'live' && pl.items.length === 0) {
+                if (window.matchMedia('(max-width: 640px)').matches) {
+                  document.getElementById('workbench-panel')?.scrollIntoView({ block: 'start' });
+                }
+                if (dataMode === 'live' && pl.itemsPending) {
                   setLoadingPlId(pl.id);
                   void loadPlaylistItems(pl.id).finally(() => setLoadingPlId(null));
                 }
@@ -568,7 +579,8 @@ export const WorkbenchPage: React.FC = () => {
                       {pl.name}
                     </button>
                     <div className="text-xs muted">
-                      {pl.items.length} items · {pl.readOnly ? 'Read-Only' : `Health ${health?.score ?? 100}`}
+                      {pl.itemsPending ? (loadingPlId === pl.id ? 'Loading…' : 'Select to load tracks') :
+                        <>{pl.items.length} items · {pl.readOnly ? 'Read-Only' : `Health ${health?.score ?? 100}`}</>}
                     </div>
                   </div>
                   <button
@@ -594,7 +606,13 @@ export const WorkbenchPage: React.FC = () => {
         </aside>
 
         {/* Main Workbench Panel */}
-        <div className="stack-md min-w-0">
+        <div id="workbench-panel" className="stack-md min-w-0">
+          {!selectedPlaylist && ['curator', 'recommend', 'ops'].includes(tab) && (
+            <div className="card stack-sm">
+              <h2 className="card-title">No playlists yet</h2>
+              <p>Create a playlist here or import your Spotify account data with playlist files. Streaming history only includes plays.</p>
+            </div>
+          )}
           {tab === 'curator' && selectedPlaylist && (
             <section className="card stack-md">
               <div className="row-between" style={{ flexWrap: 'wrap' }}>
@@ -815,26 +833,7 @@ export const WorkbenchPage: React.FC = () => {
                         <span className="font-mono text-xs muted" style={{ whiteSpace: 'nowrap' }}>
                           {formatDurationMs(dur)}
                         </span>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-icon"
-                          aria-label={`Audition ${title} by ${sub} (track ${idx + 1})`}
-                          onClick={() =>
-                            startAudition({
-                              id: item.track?.id ?? item.episode?.id ?? item.uri,
-                              uri: item.uri,
-                              title,
-                              subtitle: sub,
-                              type: item.itemType,
-                              durationMs: dur,
-                              spotifyUrl: item.track?.spotifyUrl ?? item.episode?.spotifyUrl ?? 'https://open.spotify.com/',
-                              seed: item.uri,
-                              imageUrl: artUrl,
-                            })
-                          }
-                        >
-                          <Play size={13} />
-                        </button>
+                        <SpotifyLink uri={item.uri} title={`${title} by ${sub} (track ${idx + 1})`} />
                         {!selectedPlaylist.readOnly && sortBy === 'custom' && (
                           <>
                             <button
@@ -872,6 +871,7 @@ export const WorkbenchPage: React.FC = () => {
                       <input
                         type="text"
                         className="input font-mono text-xs"
+                        aria-label="Playlist items to import"
                         placeholder="Paste CSV/JSON export or spotify:track:… URIs"
                         value={reimportText}
                         onChange={(e) => setReimportText(e.target.value)}
@@ -902,7 +902,7 @@ export const WorkbenchPage: React.FC = () => {
               <section className="card stack-md">
                 <div className="row-between" style={{ flexWrap: 'wrap' }}>
                   <div>
-                    <div className="section-label">Exact URI + ISRC + Fuzzy Edition Matcher</div>
+                    <div className="section-label">Match by Spotify ID, recording code or similar title</div>
                     <h2 className="card-title">3-Layer Duplicate Detector</h2>
                   </div>
                   <div className="row-wrap">
@@ -990,6 +990,10 @@ export const WorkbenchPage: React.FC = () => {
                     )}
                   </div>
                 </div>
+                <label className="row text-sm">
+                    <input type="checkbox" checked={includeEditions} onChange={e => setIncludeEditions(e.target.checked)} />
+                    Include possible editions by title and artist ({matches.filter(m => m.layer === 'fuzzy').length})
+                  </label>
                 {dedupeScope === 'playlist' && selectedPlaylist?.readOnly && (
                   <div className="callout callout-warn">
                     <p className="text-xs">
@@ -1008,7 +1012,9 @@ export const WorkbenchPage: React.FC = () => {
                     </div>
                   ))}
                   {dupes.length === 0 && (
-                    <p className="text-sm muted">Zero duplicates detected in this scope.</p>
+                    <p className="text-sm muted">{dedupeScope === 'playlist' && (!selectedPlaylist || selectedPlaylist.itemsPending)
+                      ? 'Choose a playlist with loaded tracks to check for duplicates.'
+                      : 'No duplicates found.'}</p>
                   )}
                 </div>
               </section>
@@ -1044,7 +1050,7 @@ export const WorkbenchPage: React.FC = () => {
                               title: `Prune ${staleLiked.length} Stale Liked Songs`,
                               summary: `Remove tracks untouched for over ${staleMonths} months.`,
                               targetName: 'Liked Songs',
-                              warnings: [],
+                              warnings: [staleNote],
                               actionType: 'prune_stale',
                               diffs: staleLiked.map((c) => ({
                                 op: 'remove',
@@ -1064,6 +1070,7 @@ export const WorkbenchPage: React.FC = () => {
                     )}
                   </div>
                 </div>
+                <p className="text-sm muted">{staleNote}</p>
               </section>
 
               {/* Orphaned Likes, Unavailable Tracks, Dormant Artists & Albums */}
@@ -1077,7 +1084,7 @@ export const WorkbenchPage: React.FC = () => {
                   </div>
                   <div className="callout">
                     <div className="stack-sm flex-1">
-                      <strong>{orphanedLikes.length} Orphaned Liked Songs</strong>
+                      <strong>{orphanedLikes.length} likes outside loaded playlists</strong>
                       <span className="text-xs muted">Liked tracks not organized into any playlist yet.</span>
                     </div>
                     {orphanedLikes.length > 0 && (
@@ -1149,6 +1156,7 @@ export const WorkbenchPage: React.FC = () => {
 
                 <section className="card stack-md">
                   <div>
+                    {dataMode === 'live' && liveAnalyticsScope === 'live_api' && <p>Import listening history to check for unplayed artists and albums.</p>}
                     <div className="section-label">Zero-Play Hygiene</div>
                     <h3 className="card-title">Followed Artists &amp; Saved Albums</h3>
                   </div>
@@ -1159,7 +1167,7 @@ export const WorkbenchPage: React.FC = () => {
                         {hygiene.unplayedArtists.map((a) => a.name).join(', ') || 'All followed artists active!'}
                       </span>
                     </div>
-                    {hygiene.unplayedArtists.length > 0 && (
+                    {!(dataMode === 'live' && liveAnalyticsScope === 'live_api') && hygiene.unplayedArtists.length > 0 && (
                       <button
                         type="button"
                         className="btn btn-sm"
@@ -1194,7 +1202,7 @@ export const WorkbenchPage: React.FC = () => {
                       <strong>{hygiene.unplayedAlbums.length} Unplayed Saved Albums</strong>
                       <span className="text-xs muted">Saved albums with zero listening events in history.</span>
                     </div>
-                    {hygiene.unplayedAlbums.length > 0 && (
+                    {!(dataMode === 'live' && liveAnalyticsScope === 'live_api') && hygiene.unplayedAlbums.length > 0 && (
                       <button
                         type="button"
                         className="btn btn-sm"
@@ -1299,7 +1307,7 @@ export const WorkbenchPage: React.FC = () => {
             <section className="card stack-md">
               <div className="row-between" style={{ flexWrap: 'wrap' }}>
                 <div>
-                  <div className="section-label">Smarter Playlists · Multi-Rule Engine</div>
+                  <div className="section-label">{library.likedTracks.length ? 'From Liked Songs' : 'From imported tracks'}</div>
                   <h2 className="card-title">Smart Rule Builder</h2>
                 </div>
                 {uxMode === 'guided' && (
@@ -1323,7 +1331,7 @@ export const WorkbenchPage: React.FC = () => {
                         setSmartName('Zero-Skip Favorites');
                         setCombinator('AND');
                         setConditions([
-                          { id: 'g1', field: 'plays', operator: 'gt', value: '5' },
+                          { id: 'g1', field: 'plays', operator: 'gt', value: '4' },
                           { id: 'g2', field: 'skipRate', operator: 'lt', value: '10' },
                         ]);
                       }}
@@ -1488,10 +1496,10 @@ export const WorkbenchPage: React.FC = () => {
             uxMode === 'guided' ? (
               <section className="card stack-md" data-testid="guided-ops-prompt">
                 <div>
-                  <div className="section-label">Power Mode Tool · Set Math &amp; Partitioning</div>
+                  <div className="section-label">Power tools</div>
                   <h2 className="card-title" style={{ marginTop: 4 }}>Compare, Diff &amp; Split Playlists</h2>
                   <p className="card-subtitle">
-                    Guided Mode keeps your workspace calm by tucking away set-math diffing (A ∪ B / A − B) and multi-bucket splitting. Switch to Power Mode whenever you want full playlist set operations.
+                    Switch to Power to find shared tracks, merge two playlists or split a playlist into smaller ones.
                   </p>
                 </div>
                 <div>
@@ -1512,7 +1520,11 @@ export const WorkbenchPage: React.FC = () => {
                   <select
                     className="select input-inline"
                     value={comparePlaylist.id}
-                    onChange={(e) => setComparePlaylistId(e.target.value)}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setComparePlaylistId(id);
+                      if (library.playlists.find(p => p.id === id)?.itemsPending) void loadPlaylistItems(id);
+                    }}
                     aria-label="Compare against playlist"
                   >
                     {library.playlists.map((p) => (
@@ -1523,6 +1535,7 @@ export const WorkbenchPage: React.FC = () => {
                   </select>
                 </div>
 
+                {!diffResult && <p role="status">Both playlists need to load before you can compare or merge them.</p>}
                 {diffResult && (
                   <div className="grid-3">
                     <div className="callout" style={{ flexDirection: 'column' }}>
@@ -1547,7 +1560,7 @@ export const WorkbenchPage: React.FC = () => {
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    disabled={selectedPlaylist.items.length === 0 && comparePlaylist.items.length === 0}
+                    disabled={!diffResult || (selectedPlaylist.items.length === 0 && comparePlaylist.items.length === 0)}
                     onClick={() => {
                       const mergedUris = Array.from(
                         new Set([
@@ -1564,7 +1577,7 @@ export const WorkbenchPage: React.FC = () => {
                           targetName: name,
                           warnings: [],
                           actionType: 'merge_playlists',
-                          diffs: mergedUris.slice(0, 20).map((u) => ({ op: 'add', label: u, detail: 'Union item', uri: u })),
+                          diffs: mergedUris.map((u) => ({ op: 'add', label: u, detail: 'Union item', uri: u })),
                         },
                         async (backend) => {
                           const pl = await backend.createPlaylist({ name });
@@ -1637,10 +1650,10 @@ export const WorkbenchPage: React.FC = () => {
           {tab === 'bridge' && (
             <section className="card stack-md">
               <div>
-                <div className="section-label">Boil the Frog · Smooth Sonic Interpolation</div>
-                <h2 className="card-title">Musical Journey (“Sonic Bridge”) Builder</h2>
+                <div className="section-label">Sonic Bridge</div>
+                <h2 className="card-title">Connect two songs</h2>
                 <p className="card-subtitle">
-                  Pick any two songs in your library and Soundcheck charts a smooth stepping-stone path bridging genre, era, and sonic profile.
+                  Choose a start and end song. Soundcheck picks tracks in between using genre, year and duration.
                 </p>
               </div>
               <div className="grid-3">

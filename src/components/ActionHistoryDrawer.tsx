@@ -10,7 +10,7 @@ export const ActionHistoryDrawer: React.FC = () => {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const isTopOverlay = historyOpen && !pendingMutation && !activeWizardId;
   useEscapeKey(isTopOverlay, () => setHistoryOpen(false));
-  useDialogFocus(historyOpen, panelRef);
+  useDialogFocus(isTopOverlay, panelRef);
   if (!historyOpen) return null;
 
   return (
@@ -31,7 +31,7 @@ export const ActionHistoryDrawer: React.FC = () => {
             <h2 id="history-drawer-title" className="card-title" style={{ marginTop: 4 }}>
               Action History
             </h2>
-            <p className="card-subtitle">Every library or playlist edit saves an instant rollback point.</p>
+            <p className="card-subtitle">Undo your edits in order, starting with the most recent.</p>
           </div>
           <button
             type="button"
@@ -65,7 +65,7 @@ export const ActionHistoryDrawer: React.FC = () => {
                   <span className="font-mono text-xs muted">
                     {formatShortDate(action.timestamp)} · {action.timestamp.slice(11, 16)} UTC
                   </span>
-                  {!action.undone && (
+                  {action === actionHistory.find(a => !a.undone) && (
                     <button
                       type="button"
                       className="btn btn-sm"

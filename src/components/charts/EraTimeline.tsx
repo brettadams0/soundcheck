@@ -1,5 +1,6 @@
 import React from 'react';
 import { AnimatedNumber } from '../AnimatedNumber';
+import { formatMinutesHuman } from '../../utils/format';
 
 interface EraTimelineProps {
   decades: { decade: string; minutes: number; sharePct: number }[];
@@ -8,14 +9,8 @@ interface EraTimelineProps {
 
 export const EraTimeline: React.FC<EraTimelineProps> = ({ decades, listeningAge }) => {
   const maxPct = Math.max(10, ...decades.map((d) => d.sharePct));
-  const peakDecade = [...decades].sort((a, b) => b.minutes - a.minutes)[0];
 
-  const ageCaption =
-    listeningAge >= 42
-      ? `Your ears live in the crate room — deep catalog pressings pull your Listening Age up to ${listeningAge}.`
-      : listeningAge <= 26
-        ? `Fresh-pressed rotation: you lean strongly toward current-decade releases (${peakDecade?.decade ?? '2020s'}).`
-        : `A balanced vinyl shelf: anchored in the ${peakDecade?.decade ?? '2020s'} with steady classics pulling your Listening Age to ${listeningAge}.`;
+  const ageCaption = 'This score imagines you were 19 when the music you play most was released. It uses listening time to weight each year. Missing release years are estimated.';
 
   return (
     <div className="stack-md">
@@ -29,7 +24,7 @@ export const EraTimeline: React.FC<EraTimelineProps> = ({ decades, listeningAge 
         <span className="badge badge-brass">Weighted by Release Era</span>
       </div>
 
-      <div className="stack-sm">
+      <div className="stack-sm" data-testid="analytics-decades-list">
         {decades.map((d) => (
           <div key={d.decade} className="row" style={{ gap: 10 }}>
             <span className="font-mono text-xs" style={{ width: 44, flexShrink: 0 }}>{d.decade}</span>
@@ -41,16 +36,16 @@ export const EraTimeline: React.FC<EraTimelineProps> = ({ decades, listeningAge 
             </div>
             <span
               className="font-mono text-xs muted"
-              style={{ minWidth: 96, textAlign: 'right', whiteSpace: 'nowrap', flexShrink: 0 }}
+              style={{ minWidth: 108, textAlign: 'right', whiteSpace: 'nowrap', flexShrink: 0 }}
             >
-              {d.sharePct}% ({d.minutes}m)
+              {d.sharePct}% ({formatMinutesHuman(d.minutes)})
             </span>
           </div>
         ))}
       </div>
 
       <div className="editorial-caption">
-        <strong>What this means for you:</strong> {ageCaption}
+        {ageCaption}
       </div>
     </div>
   );

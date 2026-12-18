@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LiveSpotifyBackend, SpotifyApiError } from '../../src/data/liveBackend';
 import { buildPkceAuthorizeUrl, generateCodeChallengeS256, refreshAccessToken } from '../../src/data/auth';
-import { buildLiveAnalyticsStreams } from '../../src/data/liveAnalytics';
+import { buildLiveAnalyticsStreams, enrichFollowedShowsFromEpisodes } from '../../src/data/liveAnalytics';
 import { computeAnalytics } from '../../src/engines/analyticsEngine';
 
 function mockJsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}) {
@@ -223,9 +223,9 @@ describe('December 2026 Spotify Web API Personal Tier Compliance', () => {
       savedAlbums: [],
     };
     const streams = buildLiveAnalyticsStreams(liveData, emptyLib);
-    expect(streams.length).toBeGreaterThan(2);
+    expect(streams).toHaveLength(1);
     expect(streams.some((s) => s.trackName === 'May Ninth')).toBe(true);
-    expect(streams.some((s) => s.trackName === 'Midnight Groove')).toBe(true);
+    expect(streams.some((s) => s.trackName === 'Midnight Groove')).toBe(false);
 
     const summary = computeAnalytics(streams, emptyLib, '30d', 'all', liveData, true);
     expect(summary.topTracks[0]?.name).toBe('Midnight Groove');
@@ -378,6 +378,170 @@ describe('December 2026 Spotify Web API Personal Tier Compliance', () => {
     const auth = await buildPkceAuthorizeUrl('my_client_id_123');
     expect(auth.url).toContain('code_challenge_method=S256');
     expect(auth.url).toContain('client_id=my_client_id_123');
+    expect(auth.url).toContain('user-read-playback-position');
     expect(auth.url).not.toContain('localhost');
+  });
+
+  it('maps live podcast resume_point progress from saved episodes and followed shows, and detects missing resume_point scope', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/me/shows')) {
+        return mockJsonResponse({
+          items: [
+            {
+              added_at: '2025-01-10T00:00:00Z',
+              show: {
+                id: 'sh_99pi',
+                uri: 'spotify:show:sh_99pi',
+                name: '99% Invisible',
+                publisher: 'SiriusXM',
+                description: 'Design stories',
+                total_episodes: 550,
+                images: [{ url: 'https://i.scdn.co/image/show_99pi' }],
+              },
+            },
+          ],
+          next: null,
+        });
+      }
+      if (url.includes('/me/episodes')) {
+        return mockJsonResponse({
+          items: [
+            {
+              added_at: '2026-12-10T10:00:00Z',
+              episode: {
+                id: 'ep_saved_1',
+                uri: 'spotify:episode:ep_saved_1',
+                name: 'Acoustic Tiles',
+                duration_ms: 2_400_000, // 40m
+                release_date: '2026-12-08',
+                resume_point: { fully_played: true, resume_position_ms: 0 },
+                show: { id: 'sh_99pi', name: '99% Invisible', publisher: 'SiriusXM' },
+              },
+            },
+            {
+              added_at: '2026-12-12T10:00:00Z',
+              episode: {
+                id: 'ep_unplayed',
+                uri: 'spotify:episode:ep_unplayed',
+                name: 'Unplayed Queue Item',
+                duration_ms: 1_800_000,
+                release_date: '2026-12-11',
+                resume_point: { fully_played: false, resume_position_ms: 0 },
+                show: { id: 'sh_99pi', name: '99% Invisible', publisher: 'SiriusXM' },
+              },
+            },
+          ],
+          next: null,
+        });
+      }
+      if (url.includes('/shows/sh_99pi/episodes')) {
+        return mockJsonResponse({
+          items: [
+            // Duplicate of saved episode with lower progress — dedupe must keep fullyPlayed version
+            {
+              id: 'ep_saved_1',
+              uri: 'spotify:episode:ep_saved_1',
+              name: 'Acoustic Tiles',
+              duration_ms: 2_400_000,
+              release_date: '2026-12-08',
+              resume_point: { fully_played: false, resume_position_ms: 120_000 },
+            },
+            // Episode played directly from followed show (not saved in Your Episodes)
+            {
+              id: 'ep_show_2',
+              uri: 'spotify:episode:ep_show_2',
+              name: 'Sidewalk Markings',
+              duration_ms: 1_800_000, // 30m
+              release_date: '2026-12-15',
+              resume_point: { fully_played: false, resume_position_ms: 1_200_000 }, // 20m played
+            },
+          ],
+        });
+      }
+      if (url.includes('/me/player/recently-played')) {
+        return mockJsonResponse({
+          items: [
+            {
+              played_at: '2026-12-16T18:00:00Z',
+              track: {
+                id: 'rt_m1',
+                uri: 'spotify:track:rt_m1',
+                name: 'May Ninth',
+                artists: [{ id: 'a1', name: 'Khruangbin' }],
+                album: { id: 'alb1', name: 'A LA SALA', release_date: '2024-04-05', images: [] },
+                duration_ms: 192_000,
+              },
+            },
+          ],
+        });
+      }
+      return mockJsonResponse({ items: [] });
+    });
+
+    const backend = new LiveSpotifyBackend('tok', fetchMock as unknown as typeof fetch);
+    const followedShows = await backend.getFollowedShows();
+    const savedEpisodes = await backend.getSavedEpisodes();
+    const liveData = await backend.getLiveAnalyticsData(undefined, followedShows);
+
+    expect(liveData.resumePointsAvailable).toBe(true);
+    expect(liveData.showEpisodes?.length).toBe(2);
+
+    const enrichedShows = enrichFollowedShowsFromEpisodes(followedShows, liveData.showEpisodes ?? []);
+    expect(enrichedShows[0]?.lastReleaseDate).toBe('2026-12-15');
+    expect(enrichedShows[0]?.avgEpisodeMin).toBe(35);
+
+    const lib = {
+      likedTracks: [],
+      playlists: [],
+      followedShows: enrichedShows,
+      savedEpisodes,
+      followedArtists: [],
+      savedAlbums: [],
+    };
+    const streams = buildLiveAnalyticsStreams(liveData, lib);
+    const podStreams = streams.filter((s) => s.contentType === 'podcast');
+    expect(podStreams.length).toBe(2); // ep_saved_1 (40m) + ep_show_2 (20m); ep_unplayed ignored
+    expect(podStreams.reduce((acc, s) => acc + s.msPlayed, 0)).toBe(3_600_000); // 60m total
+
+    const summary = computeAnalytics(streams, lib, 'all', 'all', liveData, true);
+    expect(summary.podcastMinutes).toBe(60);
+    expect(summary.uniqueShows).toBe(1);
+    expect(summary.topShows[0]?.name).toBe('99% Invisible');
+    expect(summary.topShows[0]?.streams).toBe(2);
+    expect(summary.topEpisodes.length).toBe(2);
+    expect(summary.podcastAnalytics.completionFunnel[0]).toEqual({ stage: 'Started', count: 2, pct: 100 });
+    expect(summary.podcastAnalytics.completionFunnel[3]).toEqual({ stage: 'Completed', count: 1, pct: 50 });
+
+    // Verify missing resume_point scope detection and honest 0-podcast funnel
+    const noScopeFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/shows/sh_99pi/episodes')) {
+        return mockJsonResponse({
+          items: [
+            {
+              id: 'ep_noscope',
+              uri: 'spotify:episode:ep_noscope',
+              name: 'No Scope Episode',
+              duration_ms: 1_800_000,
+              release_date: '2026-12-15',
+            },
+          ],
+        });
+      }
+      return mockJsonResponse({ items: [] });
+    });
+    const noScopeBackend = new LiveSpotifyBackend('tok_old', noScopeFetch as unknown as typeof fetch);
+    const noScopeLive = await noScopeBackend.getLiveAnalyticsData(undefined, followedShows);
+    expect(noScopeLive.resumePointsAvailable).toBe(false);
+
+    const noPodLib = { ...lib, savedEpisodes: [] };
+    const noPodStreams = buildLiveAnalyticsStreams(noScopeLive, noPodLib);
+    expect(noPodStreams.filter((s) => s.contentType === 'podcast').length).toBe(0);
+
+    const noPodSummary = computeAnalytics(noPodStreams, noPodLib, 'all', 'all', noScopeLive, true);
+    expect(noPodSummary.podcastMinutes).toBe(0);
+    expect(noPodSummary.podcastAnalytics.completionFunnel[0]).toEqual({ stage: 'Started', count: 0, pct: 0 });
+    expect(noPodSummary.podcastAnalytics.weeklyPodcastHours).toBe(0);
   });
 });

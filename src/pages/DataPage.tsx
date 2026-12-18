@@ -17,13 +17,10 @@ import { getCanonicalRedirectUri } from '../data/auth';
 import { formatNumber, formatShortDate } from '../utils/format';
 
 export const DataPage: React.FC = () => {
-  const {
+  const { uxMode,
     dataMode,
     switchDataMode,
-    resetDemoStudio,
     profile,
-    streams,
-    library,
     importSummary,
     hasExportVault,
     isImporting,
@@ -55,7 +52,7 @@ export const DataPage: React.FC = () => {
   }, [auth.clientId]);
 
   const handleFiles = (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
+    if (isImporting || !fileList || fileList.length === 0) return;
     void importFiles(Array.from(fileList));
   };
 
@@ -90,9 +87,16 @@ export const DataPage: React.FC = () => {
       <header className="page-header">
         <div>
           <h1 className="page-title">Data &amp; Spotify Connection</h1>
-          <p className="page-subtitle">
-            Sign in with your Spotify account, upload a local Spotify export ZIP, or explore the sample library. Everything runs in your browser.
-          </p>
+          {uxMode === 'guided' ? (
+            <p className="page-subtitle" data-testid="guided-hint">Connect Spotify to edit playlists. Upload an export for detailed play history.</p>
+          ) : (
+            <div className="power-tools" data-testid="power-tools">
+              <strong>Power</strong>
+              <button type="button" className="btn btn-sm" onClick={() => { fileInputRef.current?.click() }}>{'Import files'}</button>
+              <button type="button" className="btn btn-sm" onClick={() => { const details = document.querySelector('details'); if (details) { details.open = true; details.querySelector('input')?.focus() } }}>{'Client ID'}</button>
+              <button type="button" className="btn btn-sm" onClick={() => { document.querySelector('[data-testid=purge-vault-btn]')?.scrollIntoView() }}>{'Storage'}</button>
+            </div>
+          )}
         </div>
         <div className="page-actions">
           <button
@@ -112,18 +116,10 @@ export const DataPage: React.FC = () => {
           >
             Local Export {hasExportVault ? '(Ready)' : '(Empty)'}
           </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${dataMode === 'demo' ? 'btn-ink' : ''}`}
-            onClick={() => void switchDataMode('demo')}
-            data-testid="switch-mode-demo"
-          >
-            Sample Data
-          </button>
         </div>
       </header>
 
-      <div className="grid-3">
+      <div className="grid-2">
         {/* Live Spotify Account */}
         <section className="card stack-md">
           <div className="row-between">
@@ -131,7 +127,7 @@ export const DataPage: React.FC = () => {
             {auth.status === 'connected' && <span className="badge badge-ok">Connected</span>}
           </div>
           <p className="text-sm muted">
-            Connect directly with Spotify PKCE OAuth to load your top charts, recent plays, liked songs, playlists, and podcast queue — and apply safe edits with undo.
+            Sign in to see your top artists, recent music, saved episodes and playlists. Preview changes before applying them to Spotify.
           </p>
 
           {auth.status === 'connected' ? (
@@ -238,7 +234,7 @@ export const DataPage: React.FC = () => {
 
           <details
             className="advanced-disclosure"
-            open={showAdvancedOpenByDefault}
+            open={uxMode === 'power' || showAdvancedOpenByDefault}
             data-testid="byo-client-disclosure"
           >
             <summary>
@@ -289,7 +285,7 @@ export const DataPage: React.FC = () => {
             {dataMode === 'export' && <span className="badge badge-ok">Active</span>}
           </div>
           <p className="text-sm muted">
-            Drop <code>my_spotify_data.zip</code> or Extended Streaming History JSON files. Works without signing in — or pair it with a live Spotify session for full multi-year history.
+            Choose your Spotify account data and Extended Streaming History together to include likes, playlists and plays. Each import replaces the previous local archive.
           </p>
 
           <div
@@ -332,6 +328,7 @@ export const DataPage: React.FC = () => {
                 handleFiles(e.target.files);
                 e.target.value = '';
               }}
+              aria-label="Upload Spotify ZIP or JSON files"
               data-testid="export-file-input"
             />
           </div>
@@ -361,30 +358,6 @@ export const DataPage: React.FC = () => {
           )}
         </section>
 
-        {/* Sample Library */}
-        <section className="card stack-md">
-          <div className="row-between">
-            <h2 className="card-title">Sample Library</h2>
-            {dataMode === 'demo' && <span className="badge badge-ok">Active</span>}
-          </div>
-          <p className="text-sm muted">
-            A built-in 2022–2026 listening archive with 4,680+ music and podcast plays, liked songs, duplicate tracks, 12 playlists, 16 shows, and 48 saved episodes.
-          </p>
-          <div className="callout">
-            <div className="stack-sm">
-              <div className="text-xs font-mono">
-                Plays: {formatNumber(streams.length)} · Likes: {library.likedTracks.length} · Playlists: {library.playlists.length}
-              </div>
-              <div className="text-xs muted">Every dry-run diff, playlist tool, and undo snapshot works identically here.</div>
-            </div>
-          </div>
-          <div>
-            <button type="button" className="btn" onClick={resetDemoStudio} data-testid="reset-demo-btn">
-              <RefreshCw size={14} />
-              Reset sample library
-            </button>
-          </div>
-        </section>
       </div>
 
       {/* Browser Storage & Optional Enrichment */}

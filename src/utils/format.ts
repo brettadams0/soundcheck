@@ -10,11 +10,11 @@ export function formatDurationMs(ms: number): string {
 }
 
 export function formatMinutesHuman(minutes: number): string {
-  const rounded = Math.round(minutes);
+  const rounded = Number.isFinite(minutes) ? Math.max(0, Math.round(minutes)) : 0;
   if (rounded < 60) return `${rounded}m`;
   const hrs = Math.floor(rounded / 60);
   const mins = rounded % 60;
-  return mins > 0 ? `${hrs.toLocaleString()}h ${mins}m` : `${hrs.toLocaleString()}h`;
+  return mins > 0 ? `${hrs.toLocaleString('en-US')}h ${mins}m` : `${hrs.toLocaleString('en-US')}h`;
 }
 
 export function formatNumber(n: number): string {

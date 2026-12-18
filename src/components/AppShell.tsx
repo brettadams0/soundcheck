@@ -18,7 +18,6 @@ import type { RoutePath } from '../types/domain';
 import { DryRunModal } from './DryRunModal';
 import { ActionHistoryDrawer } from './ActionHistoryDrawer';
 import { EntityDetailDrawer } from './EntityDetailDrawer';
-import { AuditionBar } from './AuditionBar';
 import { GuidedWizardModal } from './GuidedWizardModal';
 
 const NAV_ITEMS: { path: RoutePath; label: string; short: string; icon: React.FC<{ size?: number }>; accent?: 'music' | 'podcast' }[] = [
@@ -53,13 +52,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     setUxMode,
     theme,
     setTheme,
+    pendingMutation,
     actionHistory,
     setHistoryOpen,
-    auditionItem,
+    restoring,
     toasts,
     undoAction,
   } = useSoundcheck();
 
+  const empty = restoring || dataMode === 'empty';
   const activeUndoCount = actionHistory.filter((a) => !a.undone).length;
   const isLiveSignedIn = dataMode === 'live' && auth.status === 'connected';
   const syncPct = syncProgress
@@ -67,8 +68,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     : 0;
 
   return (
-    <div className={`app-shell ${auditionItem ? 'has-audition' : ''}`}>
-      <a href="#main-content" className="skip-link">
+    <div data-mode={uxMode} className="app-shell" data-empty={empty}>
+      <a href="#main-content" className="skip-link" onClick={event => {
+        event.preventDefault();
+        document.getElementById('main-content')?.focus();
+      }}>
         Skip to main content
       </a>
 
@@ -104,7 +108,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </a>
           </div>
 
-          <nav className="primary-nav" aria-label="Primary navigation">
+          {!empty && <nav className="primary-nav" aria-label="Primary navigation">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = route === item.path;
@@ -125,9 +129,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </a>
               );
             })}
-          </nav>
+          </nav>}
 
           <div className="header-controls">
+            {!empty && <>
             {isLiveSignedIn ? (
               <>
                 <button
@@ -169,12 +174,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   type="button"
                   className="mode-indicator"
                   onClick={() => navigate('/data')}
-                  title="Switch data source (Sample data, Local export, or Live Spotify)"
+                  title="Switch data source (Local export, or Live Spotify)"
                   data-testid="data-mode-pill"
                 >
                   <span className={`mode-dot ${dataMode}`} aria-hidden="true" />
                   <span className="mode-indicator-label">
-                    {dataMode === 'demo' ? 'Sample data' : dataMode === 'export' ? 'Local export' : 'Live Spotify'}
+                    {dataMode === 'export' ? 'Local export' : 'Live Spotify'}
                   </span>
                 </button>
 
@@ -194,7 +199,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </>
             )}
 
-            <div className="speed-toggle" role="group" aria-label="Interface density">
+            <div className="speed-toggle" role="group" aria-label="Interface mode" title="Guided walks you through edits. Power adds shortcuts and bulk tools.">
               <button
                 type="button"
                 className={`speed-btn ${uxMode === 'guided' ? 'active' : ''}`}
@@ -226,6 +231,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <span className="font-mono">{activeUndoCount}</span>
             </button>
 
+            </>}
             <button
               type="button"
               className="btn btn-icon"
@@ -261,7 +267,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
       )}
 
-      <main id="main-content" className="main-content">
+      <main tabIndex={-1} id="main-content" className="main-content">
         {children}
       </main>
 
@@ -284,7 +290,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
       </footer>
 
-      <nav className="mobile-nav" aria-label="Mobile navigation">
+      {!empty && <nav className="mobile-nav" aria-label="Mobile navigation">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = route === item.path;
@@ -304,13 +310,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </a>
           );
         })}
-      </nav>
+      </nav>}
 
-      <DryRunModal />
+      {pendingMutation && <DryRunModal />}
       <ActionHistoryDrawer />
       <EntityDetailDrawer />
       <GuidedWizardModal />
-      <AuditionBar />
 
       {toasts.length > 0 && (
         <div className="toast-stack" role="status" aria-live="polite">

@@ -4,6 +4,8 @@ import './styles/tokens.css';
 import './styles/layout.css';
 import './styles/components.css';
 import './styles/visualizations.css';
+import './styles/studio.css';
+import './styles/welcome.css';
 import { App } from './App';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
