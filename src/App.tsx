@@ -49,6 +49,17 @@ const RouteView: React.FC = () => {
             case '/share':
               return <SharePage />;
             case '/data':
+              if (dataMode === 'sample') return (
+                <section className="card stack-md">
+                  <h1 className="page-title">Practice library</h1>
+                  <p>These songs, playlists and plays are examples. Exit to sign in or import your Spotify files. Practice edits disappear when you exit or reload.</p>
+                  <div><a className="btn btn-primary" href={window.location.pathname} onClick={event => {
+                    event.preventDefault();
+                    window.history.replaceState(null, '', window.location.pathname);
+                    window.location.reload();
+                  }}>Exit practice</a></div>
+                </section>
+              );
               return <DataPage />;
             case '/':
             default:

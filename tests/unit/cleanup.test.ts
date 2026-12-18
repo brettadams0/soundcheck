@@ -1,4 +1,5 @@
-﻿import { expect, it } from 'vitest';
+import { computePlaylistHealth } from '../../src/engines/analyticsEngine';
+import { expect, it } from 'vitest';
 import { buildDemoDataset } from '../../src/data/demoSeed';
 import { parseSpotifyExportBuffers } from '../../src/data/exportParser';
 import { LiveSpotifyBackend } from '../../src/data/liveBackend';
@@ -131,4 +132,32 @@ it('retains local playlist rows and episode titles through an account export', (
   expect(items).toHaveLength(4);
   expect(items[0]?.isLocal).toBe(true);
   expect(detectPlaylistDuplicates(items)).toMatchObject([{ title: 'Pilot', artist: 'Example', removeIndex: 3 }]);
+});
+
+it('protects recent live plays without treating them as archive coverage', () => {
+  const old = { ...streams.find(e => e.contentType === 'music')!, uri: track.uri, msPlayed: 50000, ts: '2023-01-01' };
+  const end = { ...old, ts: '2026-01-01', uri: 'spotify:track:other' };
+  const recent = [{ track, playedAt: '2026-01-02' }];
+  expect(findStaleLikedTracks([track], [old, end])).toHaveLength(1);
+  expect(findStaleLikedTracks([track], [old, end], 12, 6, recent)).toEqual([]);
+  expect(findStaleLikedTracks([{ ...track, uri: 'another' }], [old], 12, 6, recent)).toEqual([]);
+});
+
+it('scores only actionable repeats and skips inactivity penalties for limited history', () => {
+  const local = { ...song(track), isLocal: true };
+  const original = song({ ...track, isrc: 'test' });
+  const edition = song({ ...track, uri: 'different', isrc: ' TEST ' });
+  const pl = { ...library.playlists[0]!, items: [local, local, original, edition] };
+  expect(computePlaylistHealth(pl, streams.slice(0, 50))).toMatchObject({ duplicateCount: 1, staleCount: 0 });
+  expect(detectPlaylistDuplicates([song({ ...track, name: 'The Feature' }), song({ ...track, name: 'The', uri: 'other' })])).toEqual([]);
+});
+
+it('stops a stale cleanup when a selected track was played after preview', async () => {
+  const requests: string[] = [];
+  const backend = new LiveSpotifyBackend('test', async (_, init) => {
+    requests.push(init?.method ?? 'GET');
+    return Response.json({ items: [{ track: { uri: track.uri } }] });
+  });
+  await expect(backend.verifyStaleRemoval([track.uri])).rejects.toThrow(/recently played/);
+  expect(requests).toEqual(['GET']);
 });

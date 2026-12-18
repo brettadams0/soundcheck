@@ -685,10 +685,11 @@ export const AnalyticsPage: React.FC = () => {
             Playlist health scores
           </h2>
           <p className="card-subtitle">
-            Scored 0–100 based on duplicates, unavailable tracks, staleness, and artist variety.
+            Scored 0–100 for loaded playlists. Checks repeats, unavailable tracks and artist variety. Inactivity counts only with a year of music history.
           </p>
         </div>
         <div className="grid-3">
+          {!analytics.playlistHealth.length && <p className="muted">Load a playlist in Workbench or import a playlist file to see scores.</p>}
           {analytics.playlistHealth.map((pl) => (
             <div
               key={pl.playlistId}

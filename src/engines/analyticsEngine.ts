@@ -1,3 +1,4 @@
+import { detectPlaylistDuplicates, musicCoverage } from './managementEngine';
 import type {
   ContentFilter,
   DateRangeKey,
@@ -255,22 +256,23 @@ function buildRanked(
     });
 }
 
+function recentPlaylistPlays(streams: StreamEvent[]) {
+  const { latest, months } = musicCoverage(streams);
+  if (months < 12) return null;
+  const recent = new Set<string>();
+  for (const event of streams) {
+    if (event.msPlayed > 0 && Date.parse(event.ts) >= latest - 365 * 86_400_000) recent.add(event.uri);
+  }
+  return recent;
+}
+
 export function computePlaylistHealth(
   playlist: Playlist,
   streams: StreamEvent[],
+  playedRecently = recentPlaylistPlays(streams),
 ): PlaylistHealthReport {
-  const seenUris = new Set<string>();
-  const seenIsrcs = new Set<string>();
   const artistSet = new Set<string>();
-  const playedRecently = new Set<string>();
-
-  const anchorMs = streams[0] ? new Date(streams[0].ts).getTime() : Date.now();
-  const oneYearAgo = anchorMs - 365 * 86_400_000;
-  for (const ev of streams) {
-    if (new Date(ev.ts).getTime() >= oneYearAgo) playedRecently.add(ev.uri);
-  }
-
-  let duplicateCount = 0;
+  const duplicateCount = detectPlaylistDuplicates(playlist.items).filter(match => match.layer !== 'fuzzy').length;
   let unavailableCount = 0;
   let staleCount = 0;
   let musicCount = 0;
@@ -283,8 +285,6 @@ export function computePlaylistHealth(
     if (item.itemType === 'episode') {
       podcastCount++;
       totalMs += item.episode?.durationMs ?? 1_800_000;
-      if (seenUris.has(item.uri)) duplicateCount++;
-      seenUris.add(item.uri);
     } else {
       musicCount++;
       const tr = item.track;
@@ -292,12 +292,7 @@ export function computePlaylistHealth(
       if (tr) {
         if (!tr.isAvailable) unavailableCount++;
         if (tr.artistNames[0]) artistSet.add(tr.artistNames[0]);
-        if (seenUris.has(item.uri) || (tr.isrc && seenIsrcs.has(tr.isrc))) {
-          duplicateCount++;
-        }
-        seenUris.add(item.uri);
-        if (tr.isrc) seenIsrcs.add(tr.isrc);
-        if (!playedRecently.has(item.uri)) staleCount++;
+        if (playedRecently && !playedRecently.has(item.uri)) staleCount++;
       }
     }
   }
@@ -961,7 +956,9 @@ export function computeAnalytics(
     }))
     .sort((a, b) => b.minutes - a.minutes);
 
-  const playlistHealth = library.playlists.map((pl) => computePlaylistHealth(pl, allStreams));
+  const recentPlays = useLiveTopRankings ? null : recentPlaylistPlays(allStreams);
+  const playlistHealth = library.playlists.filter(pl => !pl.itemsPending)
+    .map(pl => computePlaylistHealth(pl, allStreams, recentPlays));
 
   return {
     anchorDate: anchorIso,

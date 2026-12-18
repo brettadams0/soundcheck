@@ -155,12 +155,14 @@ export const WorkbenchPage: React.FC = () => {
   }, [selectedPlaylist, sortBy]);
 
   // Derived analyses
-  const { candidates: staleLiked, note: staleNote } = useStaleLikes(staleMonths);
+  const { candidates: staleLiked, note: staleNote } = useStaleLikes(staleMonths, tab === 'cleanup');
   const [includeEditions, setIncludeEditions] = useState(false);
   const matches = useMemo(() => {
     if (dedupeScope === 'liked') return detectTrackDuplicates(library.likedTracks);
     return selectedPlaylist ? detectPlaylistDuplicates(selectedPlaylist.items) : [];
   }, [dedupeScope, library.likedTracks, selectedPlaylist]);
+  const unsafeDedupe = dataMode === 'live' && dedupeScope === 'playlist' &&
+    selectedPlaylist?.items.some(item => item.isLocal || item.track?.isLocal || item.track?.isAvailable === false);
   const dupes = includeEditions ? matches : matches.filter(m => m.layer !== 'fuzzy');
   const orphanedLikes = useMemo(
     () => findOrphanedLikes(library.likedTracks, library.playlists),
@@ -169,13 +171,21 @@ export const WorkbenchPage: React.FC = () => {
   const unavailable = useMemo(() => findUnavailableItems(library), [library]);
   const hygiene = useMemo(() => auditArtistsAndAlbums(library, streams), [library, streams]);
   const perfectFits = useMemo(
-    () => (selectedPlaylist ? recommendPerfectFitMusic(selectedPlaylist, library, streams) : []),
-    [selectedPlaylist, library, streams],
+    () => (tab === 'recommend' && selectedPlaylist ? recommendPerfectFitMusic(selectedPlaylist, library, streams) : []),
+    [tab, selectedPlaylist, library, streams],
   );
 
+  const liveOnly = dataMode === 'live' && liveAnalyticsScope === 'live_api';
+  const unsupportedSkip = liveOnly && conditions.some(c => c.field === 'skipRate');
+  const invalidRule = conditions.some(c => {
+    if (!c.value.trim()) return true;
+    if (c.operator !== 'regex') return false;
+    try { new RegExp(c.value); return false; } catch { return true; }
+  });
   const smartMatches = useMemo(
-    () => evaluateSmartRules(sourceTracks, streams, { combinator, conditions, limit: 40 }),
-    [sourceTracks, streams, combinator, conditions],
+    () => tab !== 'smart' || unsupportedSkip || invalidRule ? []
+      : evaluateSmartRules(availableTracks, streams, { combinator, conditions, limit: 40 }),
+    [availableTracks, streams, combinator, conditions, unsupportedSkip, invalidRule, tab],
   );
 
   const diffResult = useMemo(() => {
@@ -204,11 +214,12 @@ export const WorkbenchPage: React.FC = () => {
   );
 
   const bridgePath = useMemo(() => {
+    if (tab !== 'bridge') return [];
     const start = availableTracks.find((t) => t.id === effectiveBridgeStartId);
     const end = availableTracks.find((t) => t.id === effectiveBridgeEndId);
     if (!start || !end || start.id === end.id) return [];
     return buildSonicBridge(start, end, availableTracks, bridgeSteps);
-  }, [availableTracks, effectiveBridgeStartId, effectiveBridgeEndId, bridgeSteps]);
+  }, [tab, availableTracks, effectiveBridgeStartId, effectiveBridgeEndId, bridgeSteps]);
 
   // Actions — ALL write ops go through Dry-Run Diff Preview + Restore Snapshot
   const handleCreatePlaylist = () => {
@@ -261,15 +272,15 @@ export const WorkbenchPage: React.FC = () => {
     requestMutation(
       {
         title: `Delete / Unfollow "${selectedPlaylist.name}"`,
-        summary: `Remove "${selectedPlaylist.name}" (${selectedPlaylist.items.length} items). Full JSON backup snapshot saved in Action History for 1-click restore.`,
+        summary: `Remove "${selectedPlaylist.name}" (${selectedPlaylist.items.length} items). Undo from Action History.`,
         targetName: selectedPlaylist.name,
-        warnings: ['A complete restore snapshot is saved automatically before deletion.'],
+        warnings: dataMode === 'live' ? ['Undo saves the playlist again. It cannot restore changed tracks or ownership.'] : [],
         actionType: 'delete_playlist',
         diffs: [
           {
             op: 'remove',
             label: selectedPlaylist.name,
-            detail: `${selectedPlaylist.items.length} items backed up`,
+            detail: `${selectedPlaylist.items.length} playlist items`,
             uri: selectedPlaylist.uri,
           },
         ],
@@ -310,7 +321,7 @@ export const WorkbenchPage: React.FC = () => {
     requestMutation(
       {
         title: `Apply "${sortBy}" Order to "${selectedPlaylist.name}"`,
-        summary: `Persist sorted order of ${uris.length} items to Spotify.`,
+        summary: `Persist sorted order of ${uris.length} items.`,
         targetName: selectedPlaylist.name,
         warnings: [],
         actionType: 'sort_playlist',
@@ -428,19 +439,19 @@ export const WorkbenchPage: React.FC = () => {
         <div className="page-actions">
           <div className="tabs" role="tablist" aria-label="Workbench sections">
             <button type="button" role="tab" aria-selected={tab === 'curator'} className={`tab-btn ${tab === 'curator' ? 'active' : ''}`} onClick={() => setTab('curator')} data-testid="wb-tab-curator">
-              Visual Curator
+              Edit tracks
             </button>
             <button type="button" role="tab" aria-selected={tab === 'cleanup'} className={`tab-btn ${tab === 'cleanup' ? 'active' : ''}`} onClick={() => setTab('cleanup')} data-testid="wb-tab-cleanup">
-              Cleanup &amp; Hygiene
+              Cleanup
             </button>
             <button type="button" role="tab" aria-selected={tab === 'recommend'} className={`tab-btn ${tab === 'recommend' ? 'active' : ''}`} onClick={() => setTab('recommend')} data-testid="wb-tab-recommend">
-              Perfect Fit
+              Suggestions
             </button>
             <button type="button" role="tab" aria-selected={tab === 'smart'} className={`tab-btn ${tab === 'smart' ? 'active' : ''}`} onClick={() => setTab('smart')} data-testid="wb-tab-smart">
-              Smart Rules
+              Rules
             </button>
             <button type="button" role="tab" aria-selected={tab === 'ops'} className={`tab-btn ${tab === 'ops' ? 'active' : ''}`} onClick={() => setTab('ops')} data-testid="wb-tab-ops">
-              Merge / Split / Diff
+              Merge &amp; split
             </button>
             <button type="button" role="tab" aria-selected={tab === 'bridge'} className={`tab-btn ${tab === 'bridge' ? 'active' : ''}`} onClick={() => setTab('bridge')} data-testid="wb-tab-bridge">
               Sonic Bridge
@@ -449,7 +460,18 @@ export const WorkbenchPage: React.FC = () => {
         </div>
       </header>
 
-      <div className="grid-sidebar">
+      <div className="grid-sidebar" data-tool={tab}>
+        {tab !== 'curator' && tab !== 'smart' && tab !== 'bridge' && !!library.playlists.length && (
+          <label className="mobile-playlist field-label">Active playlist
+            <select className="select" value={selectedPlaylist?.id} onChange={e => {
+              const id = e.target.value;
+              setSelectedPlaylistId(id);
+              if (library.playlists.find(p => p.id === id)?.itemsPending) void loadPlaylistItems(id);
+            }}>
+              {library.playlists.map(pl => <option key={pl.id} value={pl.id}>{pl.name}</option>)}
+            </select>
+          </label>
+        )}
         {/* Left Sidebar: Virtual Folders, Pinning & Playlist Shelf */}
         <aside className="card stack-md" aria-label="Playlist shelf and folders">
           <div className="stack-sm">
@@ -606,14 +628,25 @@ export const WorkbenchPage: React.FC = () => {
         </aside>
 
         {/* Main Workbench Panel */}
-        <div id="workbench-panel" className="stack-md min-w-0">
+        <div id="workbench-panel" className="stack-md min-w-0" key={tab}>
+          {selectedPlaylist?.itemsPending && !['smart', 'bridge'].includes(tab) && (
+            <div className="callout">
+              <div>
+                <p>Tracks for {selectedPlaylist.name} have not loaded. Spotify may restrict access to this playlist.</p>
+                <button className="range-link" disabled={!!loadingPlId} onClick={() => {
+                  setLoadingPlId(selectedPlaylist.id);
+                  void loadPlaylistItems(selectedPlaylist.id).finally(() => setLoadingPlId(null));
+                }}>{loadingPlId ? 'Loading…' : 'Load tracks'}</button>
+              </div>
+            </div>
+          )}
           {!selectedPlaylist && ['curator', 'recommend', 'ops'].includes(tab) && (
             <div className="card stack-sm">
               <h2 className="card-title">No playlists yet</h2>
               <p>Create a playlist here or import your Spotify account data with playlist files. Streaming history only includes plays.</p>
             </div>
           )}
-          {tab === 'curator' && selectedPlaylist && (
+          {tab === 'curator' && selectedPlaylist && !selectedPlaylist.itemsPending && (
             <section className="card stack-md">
               <div className="row-between" style={{ flexWrap: 'wrap' }}>
                 <div className="row min-w-0">
@@ -718,8 +751,8 @@ export const WorkbenchPage: React.FC = () => {
                     <option value="duration">Duration</option>
                   </select>
                   {sortBy !== 'custom' && !selectedPlaylist.readOnly && (
-                    <button type="button" className="btn btn-sm btn-ink" onClick={handleApplySortedOrder}>
-                      Persist Order
+                    <button type="button" className="btn btn-sm btn-ink" data-testid="save-order-btn" onClick={handleApplySortedOrder}>
+                      Save order
                     </button>
                   )}
                 </div>
@@ -898,12 +931,12 @@ export const WorkbenchPage: React.FC = () => {
 
           {tab === 'cleanup' && (
             <div className="stack-md">
-              {/* 3-Layer Duplicate Detector */}
+              {/* Find duplicates */}
               <section className="card stack-md">
                 <div className="row-between" style={{ flexWrap: 'wrap' }}>
                   <div>
                     <div className="section-label">Match by Spotify ID, recording code or similar title</div>
-                    <h2 className="card-title">3-Layer Duplicate Detector</h2>
+                    <h2 className="card-title">Find duplicates</h2>
                   </div>
                   <div className="row-wrap">
                     <div className="tabs">
@@ -937,6 +970,7 @@ export const WorkbenchPage: React.FC = () => {
                         <button
                           type="button"
                           className="btn btn-sm btn-primary"
+                          disabled={unsafeDedupe}
                           data-testid="dedupe-remove-btn"
                           onClick={() => {
                             if (dedupeScope === 'liked') {
@@ -944,7 +978,7 @@ export const WorkbenchPage: React.FC = () => {
                               requestMutation(
                                 {
                                   title: 'Deduplicate Liked Songs',
-                                  summary: `Remove ${uris.length} exact/ISRC/fuzzy duplicate tracks.`,
+                                  summary: `Remove ${uris.length} duplicate recordings.`,
                                   targetName: 'Liked Songs',
                                   warnings: [],
                                   actionType: 'dedupe_liked',
@@ -967,7 +1001,7 @@ export const WorkbenchPage: React.FC = () => {
                                   title: `Deduplicate "${selectedPlaylist.name}"`,
                                   summary: `Remove ${positions.length} duplicate entries in-place.`,
                                   targetName: selectedPlaylist.name,
-                                  warnings: [],
+                                  warnings: dataMode === 'live' ? ['Spotify will rewrite the playlist. Added dates and contributor names may change.'] : [],
                                   actionType: 'dedupe_playlist',
                                   diffs: dupes.map((d) => ({
                                     op: 'remove',
@@ -984,7 +1018,7 @@ export const WorkbenchPage: React.FC = () => {
                           }}
                         >
                           <CopyCheck size={14} />
-                          Remove {dupes.length} Duplicates
+                          Review {dupes.length} repeats
                         </button>
                       )
                     )}
@@ -994,6 +1028,7 @@ export const WorkbenchPage: React.FC = () => {
                     <input type="checkbox" checked={includeEditions} onChange={e => setIncludeEditions(e.target.checked)} />
                     Include possible editions by title and artist ({matches.filter(m => m.layer === 'fuzzy').length})
                   </label>
+                {unsafeDedupe && <p>Spotify cannot restore local or unavailable items. Choose another playlist.</p>}
                 {dedupeScope === 'playlist' && selectedPlaylist?.readOnly && (
                   <div className="callout callout-warn">
                     <p className="text-xs">
@@ -1023,8 +1058,8 @@ export const WorkbenchPage: React.FC = () => {
               <section className="card stack-md">
                 <div className="row-between" style={{ flexWrap: 'wrap' }}>
                   <div>
-                    <div className="section-label">Library Shelf Hygiene</div>
-                    <h2 className="card-title">Stale Liked Track Pruner</h2>
+                    <div className="section-label">Liked Songs</div>
+                    <h2 className="card-title">Review old likes</h2>
                   </div>
                   <div className="row-wrap">
                     <label className="text-xs font-mono" htmlFor="stale-slider">
@@ -1065,7 +1100,7 @@ export const WorkbenchPage: React.FC = () => {
                           )
                         }
                       >
-                        Prune {staleLiked.length} Tracks
+                        Review {staleLiked.length} songs
                       </button>
                     )}
                   </div>
@@ -1328,7 +1363,7 @@ export const WorkbenchPage: React.FC = () => {
                       type="button"
                       className="btn btn-sm"
                       onClick={() => {
-                        setSmartName('Zero-Skip Favorites');
+                        setSmartName('Low-skip favorites');
                         setCombinator('AND');
                         setConditions([
                           { id: 'g1', field: 'plays', operator: 'gt', value: '4' },
@@ -1336,7 +1371,7 @@ export const WorkbenchPage: React.FC = () => {
                         ]);
                       }}
                     >
-                      Zero-Skip Hits
+                      Low-skip favorites
                     </button>
                     <button
                       type="button"
@@ -1346,7 +1381,6 @@ export const WorkbenchPage: React.FC = () => {
                         setCombinator('AND');
                         setConditions([
                           { id: 'g3', field: 'releaseYear', operator: 'lt', value: '2000' },
-                          { id: 'g4', field: 'available', operator: 'is', value: 'true' },
                         ]);
                       }}
                     >
@@ -1390,15 +1424,22 @@ export const WorkbenchPage: React.FC = () => {
               </div>
 
               <div className="stack-sm">
-                {conditions.map((cond) => (
+                {liveOnly && <p className="text-sm">Play counts cover at most 50 recent plays. Import listening history for skip rates.</p>}
+                {conditions.map((cond, index) => (
                   <div key={cond.id} className="row-wrap">
                     <select
                       className="select input-inline"
+                      aria-label={"Rule " + (index + 1) + " field"}
                       value={cond.field}
                       onChange={(e) =>
                         setConditions((prev) =>
                           prev.map((c) =>
-                            c.id === cond.id ? { ...c, field: e.target.value as SmartRuleCondition['field'] } : c,
+                            c.id === cond.id ? {
+                              ...c, field: e.target.value as SmartRuleCondition['field'],
+                              operator: ['genre', 'artist', 'title'].includes(e.target.value) ? 'contains' :
+                                'gt',
+                              value: '',
+                            } : c,
                           ),
                         )
                       }
@@ -1410,10 +1451,10 @@ export const WorkbenchPage: React.FC = () => {
                       <option value="durationSec">Duration (sec)</option>
                       <option value="plays">Play Count</option>
                       <option value="skipRate">Skip Rate (%)</option>
-                      <option value="available">Available</option>
                     </select>
                     <select
                       className="select input-inline"
+                      aria-label={"Rule " + (index + 1) + " comparison"}
                       value={cond.operator}
                       onChange={(e) =>
                         setConditions((prev) =>
@@ -1423,15 +1464,19 @@ export const WorkbenchPage: React.FC = () => {
                         )
                       }
                     >
-                      <option value="contains">contains</option>
-                      <option value="equals">equals</option>
-                      <option value="gt">&gt;</option>
-                      <option value="lt">&lt;</option>
-                      {uxMode === 'power' && <option value="regex">regex (Power)</option>}
-                      <option value="is">is</option>
+                      {['genre', 'artist', 'title'].includes(cond.field) ? <>
+                          <option value="contains">contains</option>
+                          <option value="equals">equals</option>
+                          {(uxMode === 'power' || cond.operator === 'regex') && <option value="regex">regex (Power)</option>}
+                        </> : <>
+                          <option value="gt">greater than</option>
+                          <option value="lt">less than</option>
+                          <option value="equals">equals</option>
+                        </>}
                     </select>
                     <input
-                      type="text"
+                      type={['genre', 'artist', 'title'].includes(cond.field) ? 'text' : 'number'}
+                      aria-label={"Rule " + (index + 1) + " value"}
                       className="input input-inline flex-1"
                       value={cond.value}
                       onChange={(e) =>
@@ -1443,7 +1488,7 @@ export const WorkbenchPage: React.FC = () => {
                     <button
                       type="button"
                       className="btn btn-ghost btn-icon"
-                      aria-label="Remove rule"
+                      aria-label={"Remove rule " + (index + 1)}
                       onClick={() => setConditions((prev) => prev.filter((c) => c.id !== cond.id))}
                     >
                       <Trash2 size={14} />
@@ -1453,13 +1498,15 @@ export const WorkbenchPage: React.FC = () => {
               </div>
 
               <div className="row-between">
-                <span className="font-mono text-sm">
-                  Matched <strong>{smartMatches.length}</strong> tracks
+                <span className="text-sm" role="status">
+                  {unsupportedSkip ? 'Import history to use skip rates.' : invalidRule ? 'Complete the rules and check any patterns.' :
+                    smartMatches.length + ' playable tracks · up to 40'}
                 </span>
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  disabled={smartMatches.length === 0}
+                  data-testid="save-rules-btn"
+                  disabled={smartMatches.length === 0 || !smartName.trim()}
                   onClick={() =>
                     requestMutation(
                       {
@@ -1514,7 +1561,7 @@ export const WorkbenchPage: React.FC = () => {
               <section className="card stack-md">
                 <div className="row-between" style={{ flexWrap: 'wrap' }}>
                   <div>
-                    <div className="section-label">Set Math · Diff &amp; Merge</div>
+                    <div className="section-label">Shared and unique tracks</div>
                     <h2 className="card-title">Compare &amp; Merge Playlists</h2>
                   </div>
                   <select
@@ -1535,6 +1582,7 @@ export const WorkbenchPage: React.FC = () => {
                   </select>
                 </div>
 
+                {selectedPlaylist.id === comparePlaylist.id && <p role="status">Choose two different playlists to merge them.</p>}
                 {!diffResult && <p role="status">Both playlists need to load before you can compare or merge them.</p>}
                 {diffResult && (
                   <div className="grid-3">
@@ -1560,24 +1608,26 @@ export const WorkbenchPage: React.FC = () => {
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    disabled={!diffResult || (selectedPlaylist.items.length === 0 && comparePlaylist.items.length === 0)}
+                    data-testid="merge-playlists-btn"
+                    disabled={!diffResult || selectedPlaylist.id === comparePlaylist.id || (selectedPlaylist.items.length === 0 && comparePlaylist.items.length === 0)}
                     onClick={() => {
-                      const mergedUris = Array.from(
-                        new Set([
-                          ...selectedPlaylist.items.map((i) => i.uri),
-                          ...comparePlaylist.items.map((i) => i.uri),
-                        ]),
-                      );
+                      const items = new Map([...selectedPlaylist.items, ...comparePlaylist.items].map(item => [item.uri, item]));
+                      const mergedUris = Array.from(items.keys());
                       if (mergedUris.length === 0) return;
                       const name = `${selectedPlaylist.name} + ${comparePlaylist.name}`;
                       requestMutation(
                         {
                           title: `Merge into "${name}"`,
-                          summary: `Deduplicated union of ${mergedUris.length} unique items.`,
+                          summary: `Create one playlist with ${mergedUris.length} unique items.`,
                           targetName: name,
                           warnings: [],
                           actionType: 'merge_playlists',
-                          diffs: mergedUris.map((u) => ({ op: 'add', label: u, detail: 'Union item', uri: u })),
+                          diffs: Array.from(items.values(), item => ({
+                            op: 'add',
+                            label: item.track?.name ?? item.episode?.name ?? item.uri,
+                            detail: item.track?.artistNames.join(', ') ?? item.episode?.showName ?? '',
+                            uri: item.uri,
+                          })),
                         },
                         async (backend) => {
                           const pl = await backend.createPlaylist({ name });
@@ -1587,7 +1637,7 @@ export const WorkbenchPage: React.FC = () => {
                     }}
                   >
                     <GitCompare size={14} />
-                    Merge A ∪ B (Deduplicated)
+                    Merge without repeats
                   </button>
                 </div>
               </section>
@@ -1595,11 +1645,12 @@ export const WorkbenchPage: React.FC = () => {
               <section className="card stack-md">
                 <div className="row-between">
                   <div>
-                    <div className="section-label">Automatic Partitioning</div>
+                    <div className="section-label">Group tracks into new playlists</div>
                     <h2 className="card-title">Split “{selectedPlaylist.name}”</h2>
                   </div>
                   <select
                     className="select input-inline"
+                    aria-label="Split playlist by"
                     value={splitMode}
                     onChange={(e) => setSplitMode(e.target.value as typeof splitMode)}
                   >
@@ -1611,6 +1662,7 @@ export const WorkbenchPage: React.FC = () => {
                 <div className="row-wrap">
                   {Object.entries(splitBuckets).map(([bucket, items]) => (
                     <button
+                      data-testid="split-bucket-btn"
                       key={bucket}
                       type="button"
                       className="btn btn-sm"

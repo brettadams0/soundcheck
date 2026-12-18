@@ -32,6 +32,16 @@ try {
   page.on('pageerror', () => { pageErrors++; });
   await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   const id = name => page.getByTestId(name);
+  const previewAction = async button => {
+    if (!await button.isVisible() || !await button.isEnabled()) return 'no eligible items';
+    await button.click();
+    const modal = id('dry-run-modal');
+    await modal.waitFor({ timeout: 10000 });
+    if (!await modal.locator('.diff-item').count() || !await id('dry-run-confirm').isEnabled()) throw Error();
+    await id('dry-run-cancel').click();
+    await modal.waitFor({ state: 'hidden' });
+    return 'previewed';
+  };
   const go = async name => {
     await page.goto(origin + '/soundcheck/#/' + name);
     await id('guided-hint').or(id('share-empty')).waitFor();
@@ -51,16 +61,17 @@ try {
         if (await id('share-empty').isVisible()) return 'no plays to share';
         return;
       }
+      if (await id('wizard-next-btn').isDisabled()) {
+        await page.keyboard.press('Escape');
+        return 'blocked or no matches, check source coverage';
+      }
       await id('wizard-next-btn').click();
       await id('wizard-next-btn').click();
       if (await id('wizard-finish-btn').isDisabled()) {
         await page.keyboard.press('Escape');
         return 'no eligible items, review archive coverage';
       }
-      await id('wizard-finish-btn').click();
-      await id('dry-run-modal').waitFor();
-      await page.keyboard.press('Escape');
-      return 'previewed';
+      return previewAction(id('wizard-finish-btn'));
     });
   }
   for (const name of ['analytics', 'workbench', 'podcasts', 'share', 'data', '']) {
@@ -70,9 +81,11 @@ try {
       if (name === 'share') {
         if (await id('share-empty').isVisible()) return 'no plays to share';
         await id('share-preview-svg').locator('svg').first().waitFor();
-        const [download] = await Promise.all([page.waitForEvent('download'), id('export-svg-btn').click()]);
-        if (await download.failure()) throw Error();
-        await download.delete();
+        for (const format of ['svg', 'png']) {
+          const [download] = await Promise.all([page.waitForEvent('download'), id('export-' + format + '-btn').click()]);
+          if (await download.failure()) throw Error();
+          await download.delete();
+        }
       }
     });
     const tabs = name === 'workbench' ? ['curator', 'cleanup', 'recommend', 'smart', 'ops', 'bridge']
@@ -84,6 +97,26 @@ try {
         if (await button.getAttribute('aria-selected') !== 'true') throw Error();
         if (name === 'workbench' && !(await page.locator('#workbench-panel').innerText()).trim()) return 'empty panel';
       });
+      if (tab === 'smart' && await id('save-rules-btn').isDisabled()) {
+        await page.getByRole('button', { name: 'Low-skip favorites' }).click();
+      }
+      const actions = {
+        curator: ['clone-playlist-btn', 'true-shuffle-btn'],
+        cleanup: ['dedupe-remove-btn'], smart: ['save-rules-btn'],
+        sweeper: ['sweep-finished-btn'], commute: ['save-commute-btn'],
+      };
+      for (const action of actions[tab] ?? []) await check(action, () => previewAction(id(action)));
+      if (tab === 'curator' && await page.locator('#wb-sort').isVisible()) {
+        await page.locator('#wb-sort').selectOption('title');
+        await check('sort', () => previewAction(id('save-order-btn')));
+      }
+      if (tab === 'ops') {
+        await id('ux-power-btn').click();
+        await check('merge', () => previewAction(id('merge-playlists-btn')));
+        await check('split', () => previewAction(id('split-bucket-btn').first()));
+        await id('ux-guided-btn').click();
+      }
+      if (tab === 'bridge') await check('bridge', () => previewAction(page.getByRole('button', { name: 'Save Sonic Bridge Playlist' })));
     }
   }
   if (pageErrors) throw Error();

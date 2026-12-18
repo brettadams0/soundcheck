@@ -1,4 +1,4 @@
-export type DataMode = 'empty' | 'export' | 'live';
+export type DataMode = 'sample' | 'empty' | 'export' | 'live';
 export type UxMode = 'guided' | 'power';
 export type ThemeMode = 'paper' | 'tape';
 export type ContentFilter = 'all' | 'music' | 'podcast';

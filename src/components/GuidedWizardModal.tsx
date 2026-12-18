@@ -11,15 +11,15 @@ import {
   playlistSource,
 } from '../engines/managementEngine';
 import type { SmartRuleSet } from '../types/domain';
-import { formatDurationMs, formatRelativeDays } from '../utils/format';
+import { formatDurationMs, formatShortDate } from '../utils/format';
 import { useEscapeKey } from '../utils/useEscapeKey';
 import { useDialogFocus } from '../utils/useDialogFocus';
 
 const SMART_TEMPLATES: { id: string; label: string; desc: string; rules: SmartRuleSet }[] = [
   {
     id: 'zero-skip',
-    label: 'Zero-Skip Favorites',
-    desc: 'Songs you played 5+ times with under 10% skip rate.',
+    label: 'Low-skip favorites',
+    desc: 'Up to 30 songs played at least five times with under 10% skips across your history.',
     rules: {
       combinator: 'AND',
       conditions: [
@@ -59,11 +59,13 @@ const SMART_TEMPLATES: { id: string; label: string; desc: string; rules: SmartRu
 ];
 
 export const GuidedWizardModal: React.FC = () => {
-  const { activeWizardId, closeWizard, library, streams, dataMode, loadPlaylistItems, requestMutation, navigate, pendingMutation } = useSoundcheck();
+  const { activeWizardId, closeWizard, library, streams, dataMode, liveAnalyticsScope, loadPlaylistItems, requestMutation, navigate, pendingMutation } = useSoundcheck();
   const sourceTracks = playlistSource(library);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
+  const [excluded, setExcluded] = useState<Set<number>>(new Set());
+  const [reviewPage, setReviewPage] = useState(0);
   const handleClose = useCallback(() => {
     setStep(1);
     closeWizard();
@@ -72,6 +74,8 @@ export const GuidedWizardModal: React.FC = () => {
   useEffect(() => {
     setStep(1);
     setDedupeTarget(undefined);
+    setExcluded(new Set());
+    setReviewPage(0);
     setIncludeEditions(false);
   }, [activeWizardId]);
 
@@ -85,9 +89,10 @@ export const GuidedWizardModal: React.FC = () => {
   const [podSweepKind, setPodSweepKind] = useState<'finished' | 'abandoned' | 'stale'>('finished');
   const [commuteMin, setCommuteMin] = useState(40);
   const [commuteMode, setCommuteMode] = useState<'podcast' | 'music' | 'mixed'>('mixed');
-  const [smartTemplateId, setSmartTemplateId] = useState<string>('zero-skip');
+  const liveOnly = dataMode === 'live' && liveAnalyticsScope === 'live_api';
+  const [smartTemplateId, setSmartTemplateId] = useState<string>(liveOnly ? 'late-night' : 'zero-skip');
 
-  const { candidates: staleCandidates, note: staleNote } = useStaleLikes(staleMonths);
+  const { candidates: staleMatches, note: staleNote, blocked: staleBlocked } = useStaleLikes(staleMonths, activeWizardId === 'clean-stale');
   const [includeEditions, setIncludeEditions] = useState(false);
 
   const selectedPlaylist = useMemo(
@@ -95,7 +100,9 @@ export const GuidedWizardModal: React.FC = () => {
     [library.playlists, dedupeTarget],
   );
   const [loadingPlaylist, setLoadingPlaylist] = useState(false);
-  const blockedPlaylist = dedupeTarget !== 'liked' && !selectedPlaylist;
+  const unsafeOrder = dataMode === 'live' && selectedPlaylist?.items.some(item =>
+    item.isLocal || item.track?.isLocal || item.track?.isAvailable === false);
+  const blockedPlaylist = unsafeOrder || selectedPlaylist?.itemsPending || dedupeTarget !== 'liked' && !selectedPlaylist;
 
   const matches = useMemo(() => {
     if (activeWizardId !== 'deduplicate') return [];
@@ -103,8 +110,10 @@ export const GuidedWizardModal: React.FC = () => {
     if (selectedPlaylist) return detectPlaylistDuplicates(selectedPlaylist.items);
     return [];
   }, [activeWizardId, dedupeTarget, library.likedTracks, selectedPlaylist]);
-  const dupeMatches = includeEditions ? matches : matches.filter(m => m.layer !== 'fuzzy');
+  const duplicates = includeEditions ? matches : matches.filter(m => m.layer !== 'fuzzy');
 
+  const staleCandidates = staleMatches.filter((_, i) => !excluded.has(i));
+  const dupeMatches = duplicates.filter((_, i) => !excluded.has(i));
   const podBuckets = useMemo(() => categorizeSavedEpisodes(library.savedEpisodes), [library.savedEpisodes]);
   const podTargets =
     podSweepKind === 'finished'
@@ -126,8 +135,9 @@ export const GuidedWizardModal: React.FC = () => {
 
   const activeTemplate = SMART_TEMPLATES.find((t) => t.id === smartTemplateId) ?? SMART_TEMPLATES[0]!;
   const smartMatches = useMemo(
-    () => evaluateSmartRules(sourceTracks, streams, activeTemplate.rules),
-    [sourceTracks, streams, activeTemplate],
+    () => activeWizardId !== 'smart-playlist' || (liveOnly && smartTemplateId === 'zero-skip') ? []
+      : evaluateSmartRules(sourceTracks.filter(t => t.isAvailable && !t.isLocal), streams, activeTemplate.rules),
+    [sourceTracks, streams, activeTemplate, activeWizardId, liveOnly, smartTemplateId],
   );
 
   const matchCount =
@@ -146,10 +156,48 @@ export const GuidedWizardModal: React.FC = () => {
 
   if (!activeWizardId) return null;
 
+  const reviewCleanup = (rows: { title: string; detail: string }[]) => {
+    const count = rows.length - excluded.size;
+    const start = reviewPage * 40;
+    return (
+      <div className="stack-sm">
+        <div className="row-between row-wrap">
+          <strong role="status">{count} of {rows.length} selected for removal</strong>
+          <button className="range-link" onClick={() => setExcluded(count ? new Set(rows.keys()) : new Set())}>
+            {count ? 'Clear selection' : 'Select all'}
+          </button>
+        </div>
+        <div className="diff-list review-choices" key={reviewPage}>
+          {rows.slice(start, start + 40).map((row, index) => {
+            const id = start + index;
+            return (
+              <label key={id} className="diff-item">
+                <input type="checkbox" checked={!excluded.has(id)} onChange={() => {
+                  const next = new Set(excluded);
+                  if (next.has(id)) next.delete(id);
+                  else next.add(id);
+                  setExcluded(next);
+                }} />
+                <span><strong>{row.title}</strong><span className="muted">{row.detail}</span></span>
+              </label>
+            );
+          })}
+        </div>
+        {rows.length > 40 && (
+          <div className="row-between">
+            <button className="btn btn-sm" disabled={!reviewPage} onClick={() => setReviewPage(reviewPage - 1)}>Previous</button>
+            <span>{reviewPage + 1} / {Math.ceil(rows.length / 40)}</span>
+            <button className="btn btn-sm" disabled={start + 40 >= rows.length} onClick={() => setReviewPage(reviewPage + 1)}>More</button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const titles: Record<string, string> = {
-    'clean-stale': 'Clean Stale Liked Songs',
-    deduplicate: 'Deduplicate Library & Playlists',
-    'sweep-podcasts': 'Sweep Finished Podcasts',
+    'clean-stale': 'Review old likes',
+    deduplicate: 'Find duplicates',
+    'sweep-podcasts': 'Clear podcast backlog',
     'pack-commute': 'Pack My Commute',
     'smart-playlist': 'Build a Smart Playlist',
     'share-card': 'Generate Share Card',
@@ -160,7 +208,7 @@ export const GuidedWizardModal: React.FC = () => {
       const uris = staleCandidates.map((c) => c.track.uri);
       requestMutation(
         {
-          title: 'Prune Stale Liked Songs',
+          title: 'Remove old likes',
           summary: `Remove ${uris.length} tracks unplayed for over ${staleMonths} months from Liked Songs.`,
           targetName: 'Liked Songs',
           warnings: [staleNote],
@@ -169,7 +217,7 @@ export const GuidedWizardModal: React.FC = () => {
             op: 'remove',
             label: `${c.track.name} — ${c.track.artistNames[0]}`,
             detail: c.lastPlayedTs
-              ? `Last played ${formatRelativeDays(c.lastPlayedTs)}`
+              ? `Last played ${formatShortDate(c.lastPlayedTs)}`
               : `No play in the archive · added ${c.daysSinceAdded}d ago`,
             uri: c.track.uri,
           })),
@@ -188,7 +236,7 @@ export const GuidedWizardModal: React.FC = () => {
         requestMutation(
           {
             title: 'Deduplicate Liked Songs',
-            summary: `Remove ${uris.length} duplicate copies (Exact, ISRC & Fuzzy editions) while preserving the original recording.`,
+            summary: `Remove ${uris.length} selected copies from Liked Songs.`,
             targetName: 'Liked Songs',
             warnings: [],
             actionType: 'dedupe_liked',
@@ -209,9 +257,9 @@ export const GuidedWizardModal: React.FC = () => {
         requestMutation(
           {
             title: `Deduplicate "${selectedPlaylist.name}"`,
-            summary: `Remove ${positions.length} duplicate entries in-place without scrambling your track order.`,
+            summary: `Remove ${positions.length} selected repeats and keep the remaining items in order.`,
             targetName: selectedPlaylist.name,
-            warnings: selectedPlaylist.readOnly ? ['This playlist is read-only — clone it first.'] : [],
+            warnings: dataMode === 'live' ? ['Spotify will rewrite the playlist. Added dates and contributor names may change.'] : [],
             actionType: 'dedupe_playlist',
             diffs: dupeMatches.map((m) => ({
               op: 'remove',
@@ -273,7 +321,7 @@ export const GuidedWizardModal: React.FC = () => {
         async (backend) => {
           const pl = await backend.createPlaylist({
             name: plName,
-            description: `Exact-fit ${commuteMin}-minute commute queue built in Soundcheck.`,
+            description: `Target: ${commuteMin}-minute commute queue built in Soundcheck.`,
           });
           await backend.addPlaylistItems(pl.id, uris);
         },
@@ -346,18 +394,19 @@ export const GuidedWizardModal: React.FC = () => {
         </div>
 
         <div className="modal-body stack-md">
-          {activeWizardId !== 'share-card' && <div className="wizard-step-strip">
-            <div className={`wizard-step-pill ${step === 1 ? 'active' : 'done'}`}>1. Configure</div>
+          {activeWizardId !== 'share-card' && <div className="wizard-step-strip" data-step={step} aria-live="polite">
+            <div className={`wizard-step-pill ${step === 1 ? 'active' : 'done'}`}>1. Choose</div>
             <div className={`wizard-step-pill ${step === 2 ? 'active' : step > 2 ? 'done' : ''}`}>2. Review</div>
-            <div className={`wizard-step-pill ${step === 3 ? 'active' : ''}`}>3. Preview</div>
+            <div className={`wizard-step-pill ${step === 3 ? 'active' : ''}`}>3. Summary</div>
           </div>}
 
+          <div key={step} className="wizard-content">
           {activeWizardId === 'clean-stale' && (
             <>
               {step === 1 && (
                 <div className="stack-md">
                   <p className="text-sm">
-                    Pick how long a Liked Song can sit unplayed before Soundcheck flags it for cleanup.
+                    Choose how long a song must go unplayed. You can keep individual songs in the next step.
                   </p>
                   <div className="field">
                     <label className="field-label" htmlFor="wiz-stale-months">
@@ -374,30 +423,17 @@ export const GuidedWizardModal: React.FC = () => {
                       className="range-input"
                     />
                   </div>
-                  <div className="callout">
-                    {staleNote} <span className="font-mono">{staleCandidates.length}</span> stale liked songs matched.
+                  <div className="callout" role="status">
+                    <div>{!staleBlocked && <strong>{staleMatches.length} songs match. </strong>}{staleNote}
+                      {staleBlocked && dataMode !== 'sample' && <div><button className="range-link" onClick={() => { handleClose(); navigate('/data'); }}>Manage data <ArrowRight size={15} /></button></div>}
+                    </div>
                   </div>
                 </div>
               )}
-              {step === 2 && (
-                <div className="diff-list">
-                  {staleCandidates.length > 25 && <p className="diff-item">First 25 of {staleCandidates.length}. The final preview includes every song.</p>}
-                  {staleCandidates.slice(0, 25).map((c) => (
-                    <div key={c.track.id} className="diff-item">
-                      <div className="min-w-0">
-                        <div className="truncate" style={{ fontWeight: 600 }}>{c.track.name}</div>
-                        <div className="text-xs muted">{c.track.artistNames.join(', ')}</div>
-                      </div>
-                      <span className="badge">
-                        {c.lastPlayedTs ? `Last ${formatRelativeDays(c.lastPlayedTs)}` : '0 plays'}
-                      </span>
-                    </div>
-                  ))}
-                  {staleCandidates.length === 0 && (
-                    <div className="diff-item muted">No stale songs found for this threshold.</div>
-                  )}
-                </div>
-              )}
+              {step === 2 && reviewCleanup(staleMatches.map(c => ({
+                title: c.track.name + ' · ' + c.track.artistNames.join(', '),
+                detail: c.lastPlayedTs ? 'Last played ' + formatShortDate(c.lastPlayedTs) : 'No play in the archive',
+              })))}
               {step === 3 && (
                 staleCandidates.length > 0 ? (
                   <div className="callout callout-ok">
@@ -460,26 +496,14 @@ export const GuidedWizardModal: React.FC = () => {
                     Include possible editions by title and artist ({matches.filter(m => m.layer === 'fuzzy').length})
                   </label>
                   <div className="callout">
-                    {loadingPlaylist ? 'Loading playlist…' : blockedPlaylist ? 'Cannot edit this playlist. Choose another one.' : `${dupeMatches.length} duplicate entries found.`}
+                    {loadingPlaylist ? 'Loading playlist…' : unsafeOrder ? 'Spotify cannot restore local or unavailable tracks. Choose another playlist.' : blockedPlaylist ? 'Could not load this playlist. Refresh your library or choose another.' : `${dupeMatches.length} duplicate entries found.`}
                   </div>
                 </div>
               )}
-              {step === 2 && (
-                <div className="diff-list">
-                  {dupeMatches.map((m, i) => (
-                    <div key={i} className="diff-item">
-                      <div className="min-w-0">
-                        <div className="truncate" style={{ fontWeight: 600 }}>{m.title}</div>
-                        <div className="text-xs muted">{m.artist} · {m.reason}</div>
-                      </div>
-                      <span className="badge badge-brass">{m.layer.toUpperCase()}</span>
-                    </div>
-                  ))}
-                  {dupeMatches.length === 0 && (
-                    <div className="diff-item muted">Clean! Zero duplicates detected here.</div>
-                  )}
-                </div>
-              )}
+              {step === 2 && (duplicates.length ? reviewCleanup(duplicates.map(m => ({
+                title: m.title + ' · ' + m.artist,
+                detail: 'Position #' + (m.removeIndex + 1) + ' · ' + m.reason + ' · matches #' + (m.keepIndex + 1),
+              }))) : <p>No repeats here. Go back to check another playlist.</p>)}
               {step === 3 && (
                 dupeMatches.length > 0 ? (
                   <div className="callout callout-ok">
@@ -517,14 +541,14 @@ export const GuidedWizardModal: React.FC = () => {
                       className={`tab-btn ${podSweepKind === 'abandoned' ? 'active' : ''}`}
                       onClick={() => setPodSweepKind('abandoned')}
                     >
-                      Abandoned &lt;10% / &gt;90% ({podBuckets.abandoned.length})
+                      Started · &lt;10% or &gt;90% ({podBuckets.abandoned.length})
                     </button>
                     <button
                       type="button"
                       className={`tab-btn ${podSweepKind === 'stale' ? 'active' : ''}`}
                       onClick={() => setPodSweepKind('stale')}
                     >
-                      Stale &gt;6mo ({podBuckets.staleOver6Mo.length})
+                      Released &gt;6 months ago ({podBuckets.staleOver6Mo.length})
                     </button>
                   </div>
                 </div>
@@ -641,9 +665,12 @@ export const GuidedWizardModal: React.FC = () => {
               {step === 1 && (
                 <div className="stack-sm">
                   <p className="text-sm" role="status">{smartMatches.length} matches in {library.likedTracks.length ? 'Liked Songs' : 'imported tracks'}. {dataMode === 'export' && 'Spotify exports omit release dates. Year and genre filters use estimates.'}</p>
+                  {liveOnly && <p className="text-sm">Import your streaming history to use skip rates. Spotify only provides recent plays.</p>}
                   {SMART_TEMPLATES.map((tpl) => (
                     <button
                       key={tpl.id}
+                      disabled={liveOnly && tpl.id === 'zero-skip'}
+                      aria-pressed={smartTemplateId === tpl.id}
                       type="button"
                       className="data-row interactive"
                       style={{
@@ -710,11 +737,15 @@ export const GuidedWizardModal: React.FC = () => {
               </div>
             </div>
           )}
+          </div>
         </div>
 
         <div className="modal-footer">
           {step > 1 && activeWizardId !== 'share-card' && (
-            <button type="button" className="btn" onClick={() => setStep((s) => (s === 3 ? 2 : 1))}>
+            <button type="button" className="btn" onClick={() => {
+              if (step === 2) setExcluded(new Set());
+              setStep(step === 3 ? 2 : 1);
+            }}>
               <ArrowLeft size={15} />
               Back
             </button>
@@ -726,8 +757,15 @@ export const GuidedWizardModal: React.FC = () => {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => setStep((s) => (s === 1 ? 2 : 3))}
-              disabled={activeWizardId === 'deduplicate' && (loadingPlaylist || blockedPlaylist)}
+              onClick={() => {
+                if (step === 1) {
+                  setExcluded(new Set());
+                  setReviewPage(0);
+                }
+                setStep(step === 1 ? 2 : 3);
+              }}
+              disabled={(activeWizardId === 'deduplicate' && (loadingPlaylist || blockedPlaylist || (step === 2 && !!duplicates.length && !matchCount))) ||
+                (activeWizardId === 'clean-stale' && !matchCount)}
               data-testid="wizard-next-btn"
             >
               Next

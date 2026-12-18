@@ -4,7 +4,7 @@ import { test, expect } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 
 test.describe('Soundcheck Opaque-Box E2E Suite', () => {
-  // Seed a saved export only in isolated browser tests. Production never imports demoSeed.
+  // Seed a saved export only in isolated browser tests. The optional practice library is tested separately.
   test.beforeEach(async ({ page }, info) => {
     if (/imports real|PKCE OAuth|tracks podcast plays|surfaces live/.test(info.title)) return;
     await page.goto('index.html');
@@ -142,7 +142,7 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
 
     // Cleanup tab -> 3-layer duplicate detector
     await page.getByTestId('wb-tab-cleanup').click();
-    await expect(page.getByText('3-Layer Duplicate Detector')).toBeVisible();
+    await expect(page.getByText('Find duplicates')).toBeVisible();
 
     // Smart Rules & Sonic Bridge tabs
     await page.getByTestId('wb-tab-smart').click();

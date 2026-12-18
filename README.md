@@ -1,12 +1,12 @@
 # Soundcheck
 
-[Open Soundcheck](https://brettadams.ca/soundcheck/) to explore your Spotify listening history, make playlists and review library edits. The welcome screen starts with your own data. The sample dataset is only used by tests.
+[Open Soundcheck](https://brettadams.ca/soundcheck/) to explore your Spotify listening history, make playlists and review library edits. The welcome screen starts with your own data. Choose **Explore a practice library** to try every tool on sample data. Practice edits, folders and pins stay in memory and disappear on exit or reload. Theme and interface preferences persist.
 
 ## Choose a source
 
 - **Sign in with Spotify** for saved songs, playlists and podcast progress. Spotify [recently played](https://developer.spotify.com/documentation/web-api/reference/get-recently-played) supplies up to 50 recent music tracks. Track lengths and episode resume positions give estimates. They cannot establish skips, exact podcast play dates or repeat listens. Sign in again to grant playback-position access if needed. Music links open in Spotify.
 - **Import a ZIP or JSON files** from [Spotify privacy settings](https://www.spotify.com/account/privacy/). Extended Streaming History supplies plays. Account data supplies playlist and library files. Select both together to combine them. Each import replaces the browser’s previous archive. An imported track can be used in a playlist without counting as a like. Some durations, genres, release years and episode completion states are estimates.
-- **Combine both** by importing history while signed in. In this mode previews apply to the live library. Check that the archive belongs to the signed-in account. Stale-like cleanup requires dated likes and history spanning the chosen window. Live checks also require recent history with Spotify track IDs and an overlapping like.
+- **Combine both** by importing history while signed in. In this mode previews apply to the live library. Check that the archive belongs to the signed-in account. Stale-like cleanup requires dated likes and history spanning the chosen window. Live checks also require recent history with Spotify track IDs and an overlapping like. Recent Spotify plays protect songs from removal without extending archive coverage. In the guided cleanup review, uncheck any songs you want to keep.
 
 Guided mode explains each page and steps through changes. Power mode shows page shortcuts, tighter layouts and advanced Workbench tools such as regex, bulk import and playlist comparison. The browser remembers your mode and theme. The interface follows your reduced motion setting.
 
@@ -35,7 +35,7 @@ In PowerShell set `$env:VITE_BASE_PATH='/soundcheck/'` before building. Browser 
 
 ## Private archive check
 
-Put your ZIP or JSON files directly in the ignored `local-data/` directory. After the production build, run `npm run check:local`. It skips if there are no files. A fresh browser blocks external requests, imports the archive, opens the six tools and checks pages, tabs and SVG export. It reports timings and empty states without printing personal records or saving screenshots or traces. It never confirms a write. Remove your files when finished. Keep exports, browser profiles, tokens and personal screenshots out of Git.
+Put your ZIP or JSON files directly in the ignored `local-data/` directory. After the production build, run `npm run check:local`. It skips if there are no files. A fresh browser blocks external requests, imports the archive, opens the six tools and checks pages, tabs, PNG and SVG export. Where data permits, it also opens and cancels Workbench and Podcast previews for clone, shuffle, sort, duplicates, rules, merge, Sonic Bridge, finished episodes and commute queues. It reports timings and empty states without printing personal records or saving screenshots or traces. It never confirms a write. Remove your files when finished. Keep exports, browser profiles, tokens and personal screenshots out of Git.
 
 ## Live verification checklist
 

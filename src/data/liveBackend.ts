@@ -376,6 +376,14 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
   }
 
   // 2026 Unified Library DELETE /v1/me/library?uris= (chunked <= 40)
+  async verifyStaleRemoval(uris: string[]) {
+    const removal = new Set(uris);
+    const recent = await this.getRecentlyPlayed();
+    if (recent.some(play => play.track && removal.has(play.track.uri))) {
+      throw new Error('A selected song was recently played. Refresh your library and preview again.');
+    }
+  }
+
   public async removeTracks(uris: string[]): Promise<void> {
     for (const batch of chunkArray(uris, UNIFIED_LIBRARY_CHUNK)) {
       const qs = encodeURIComponent(batch.join(','));
