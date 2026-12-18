@@ -3,6 +3,7 @@ import type {
   Artist,
   Episode,
   LibrarySnapshot,
+  LiveRecentPlay,
   Playlist,
   PlaylistItem,
   Show,
@@ -41,6 +42,7 @@ export function findStaleLikedTracks(
   streams: StreamEvent[],
   inactiveMonths = 12,
   addedOlderThanMonths = 6,
+  recent: LiveRecentPlay[] = [],
 ): StaleTrackCandidate[] {
   const { latest: anchorMs, months } = musicCoverage(streams);
   if (months < inactiveMonths || !Number.isFinite(anchorMs)) return [];
@@ -56,7 +58,10 @@ export function findStaleLikedTracks(
     if (!existing || Date.parse(ev.ts) > Date.parse(existing)) lastPlayed.set(ev.uri, ev.ts);
   }
 
+  // Live plays can veto a removal, but must never extend archive coverage.
+  const recentlyPlayed = new Set(recent.map(play => play.track?.uri));
   return likedTracks
+    .filter(track => !recentlyPlayed.has(track.uri))
     .map((track) => {
       const addedMs = track.addedAt ? new Date(track.addedAt).getTime() : anchorMs;
       const lp = lastPlayed.get(track.uri) ?? null;
@@ -94,7 +99,7 @@ export function normalizeFuzzyKey(title: string, artist: string): string {
     .toLowerCase()
     .replace(/\(([^)]*(remaster|deluxe|anniversary)[^)]*)\)/gi, '')
     .replace(/-\s*(?:\d{4}\s+)?(remaster|deluxe).*$/i, '')
-    .replace(/feat\.?.*$/i, '')
+    .replace(/\s+feat(?:uring)?\.?\s+.*$/i, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
   const cleanArtist = artist
@@ -134,7 +139,7 @@ export function detectPlaylistDuplicates(items: PlaylistItem[]): DuplicateMatch[
         removeUri: item.uri,
         title,
         artist,
-        reason: 'Exact duplicate URI in playlist',
+        reason: 'Same Spotify ID',
       });
       return;
     }
@@ -150,7 +155,7 @@ export function detectPlaylistDuplicates(items: PlaylistItem[]): DuplicateMatch[
         removeUri: item.uri,
         title,
         artist,
-        reason: `Same ISRC (${isrc}) across different album release`,
+        reason: `Same recording code (${isrc})`,
       });
       return;
     }
@@ -167,7 +172,7 @@ export function detectPlaylistDuplicates(items: PlaylistItem[]): DuplicateMatch[
           removeUri: item.uri,
           title,
           artist,
-          reason: `Fuzzy edition match with "${items[keepIdx]!.track?.name ?? ''}"`,
+          reason: `Similar title and artist to "${items[keepIdx]!.track?.name ?? ''}"`,
         });
         return;
       }
@@ -371,7 +376,7 @@ export function evaluateSmartRules(
 
   const testCond = (track: Track, cond: SmartRuleSet['conditions'][number]): boolean => {
     const stats = playMap.get(track.uri) ?? { plays: 0, skips: 0 };
-    const skipRatePct = stats.plays > 0 ? Math.round((stats.skips / stats.plays) * 100) : 0;
+    const skipRatePct = stats.plays > 0 ? 100 * stats.skips / stats.plays : 0;
     const val = cond.value.trim();
 
     const textMatch = (haystack: string): boolean => {

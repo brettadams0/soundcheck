@@ -34,7 +34,7 @@ export const DryRunModal: React.FC = () => {
       <div ref={panelRef} tabIndex={-1} className="modal-panel">
         <div className="modal-header">
           <div>
-            <div className="section-label">{dataMode === 'live' ? 'Review Spotify changes' : 'Local preview · Spotify stays unchanged'}</div>
+            <div className="section-label">{dataMode === 'live' ? 'Review Spotify changes' : dataMode === 'sample' ? 'Practice only · Resets on reload' : 'Local preview · Spotify stays unchanged'}</div>
             <h2 id="dry-run-title" className="card-title" style={{ marginTop: 4 }}>
               {plan.title}
             </h2>

@@ -115,7 +115,7 @@ export const SharePage: React.FC = () => {
       const { width, height } = getAspectDimensions(aspect);
       const blob = await exportSvgTo2xPngBlob(svgMarkup, width, height);
       downloadBlob(`soundcheck-${template}-${shareTheme}-2x.png`, blob);
-      pushToast('Exported CORS-safe 2x PNG artifact.');
+      pushToast('Saved the high-resolution PNG.');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'PNG export failed.');
     } finally {
@@ -246,7 +246,7 @@ export const SharePage: React.FC = () => {
       </header>
 
       <button className="range-link" style={{ alignSelf: 'flex-start' }} onClick={() => navigate('/analytics')}>
-        {dataMode === 'live' && liveAnalyticsScope === 'live_api' ? 'Spotify estimates' : 'Imported plays'} · {({ '30d': '30 days', '6m': '6 months', '1y': '1 year', all: 'All time' })[dateRange]} · {contentFilter === 'all' ? 'Music and podcasts' : contentFilter}
+        {dataMode === 'live' && liveAnalyticsScope === 'live_api' ? 'Spotify estimates' : dataMode === 'sample' ? 'Practice library' : 'Imported plays'} · {({ '30d': '30 days', '6m': '6 months', '1y': '1 year', all: 'All time' })[dateRange]} · {contentFilter === 'all' ? 'Music and podcasts' : contentFilter}
         <ArrowRight size={15} />
       </button>
       {/* Audio Persona & Stats */}
@@ -412,7 +412,7 @@ export const SharePage: React.FC = () => {
               data-testid="export-png-btn"
             >
               <Download size={15} />
-              {exportingPng ? 'Rendering 2x PNG…' : 'Export 2x PNG (CORS-Safe)'}
+              {exportingPng ? 'Rendering 2x PNG…' : 'Export 2x PNG'}
             </button>
             <button
               type="button"

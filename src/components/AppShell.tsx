@@ -52,6 +52,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     setUxMode,
     theme,
     setTheme,
+    activeWizardId,
     pendingMutation,
     actionHistory,
     setHistoryOpen,
@@ -174,16 +175,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   type="button"
                   className="mode-indicator"
                   onClick={() => navigate('/data')}
-                  title="Switch data source (Local export, or Live Spotify)"
+                  title="Manage data source"
                   data-testid="data-mode-pill"
                 >
                   <span className={`mode-dot ${dataMode}`} aria-hidden="true" />
                   <span className="mode-indicator-label">
-                    {dataMode === 'export' ? 'Local export' : 'Live Spotify'}
+                    {dataMode === 'sample' ? 'Practice' : 'Local export'}
                   </span>
                 </button>
 
-                {hasConfiguredClientId && (
+                {hasConfiguredClientId && dataMode !== 'sample' && (
                   <button
                     type="button"
                     className="btn btn-sm btn-spotify"
@@ -315,7 +316,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {pendingMutation && <DryRunModal />}
       <ActionHistoryDrawer />
       <EntityDetailDrawer />
-      <GuidedWizardModal />
+      {activeWizardId && <GuidedWizardModal />}
 
       {toasts.length > 0 && (
         <div className="toast-stack" role="status" aria-live="polite">

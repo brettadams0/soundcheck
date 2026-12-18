@@ -864,8 +864,8 @@ export function buildDemoDataset(): DemoDataset {
   const rng = createPrng(20261215);
 
   const profile: UserProfile = {
-    accountId: 'demo_brett_tape',
-    displayName: 'Brett (Demo Tape)',
+    accountId: 'practice',
+    displayName: 'Practice library',
     country: 'CA',
     product: 'premium',
     externalUrl: 'https://open.spotify.com/',

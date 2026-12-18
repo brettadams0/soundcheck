@@ -389,11 +389,11 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         let hydratedCount = 0;
         for (let i = 0; i < hydratedPlaylists.length && hydratedCount < 8; i++) {
           const pl = hydratedPlaylists[i]!;
-          if (pl.itemsPending) {
+          if (pl.itemsPending && !pl.readOnly) {
+            hydratedCount++;
             try {
               const items = await live.getPlaylistItems(pl.id);
               hydratedPlaylists[i] = { ...pl, items, itemsPending: false };
-              hydratedCount++;
               setSyncProgress({
                 stage: `Loading playlist tracks (${hydratedCount}/${Math.min(8, hydratedPlaylists.length)})`,
                 completedSteps: 4,
@@ -652,6 +652,30 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const switchDataMode = useCallback(
     async (target: DataMode) => {
+      if (target === 'sample') {
+        const previous = backendRef.current;
+        setIsImporting(true);
+        try {
+          const { buildDemoDataset } = await import('../data/demoSeed');
+          if (previous !== backendRef.current) return;
+          const sample = buildDemoDataset();
+          backendRef.current = new DemoLocalBackend(sample.profile, sample.library);
+          setProfile(sample.profile);
+          setLibrary(sample.library);
+          setStreams(sample.streams);
+          setInferences(sample.inferences);
+          setFolders(sample.defaultFolders);
+          setPinnedPlaylistIds(sample.defaultPinned);
+          setActionHistory([]);
+          setDataMode('sample');
+          navigate('/');
+        } catch {
+          pushToast('Could not load the practice library. Check your connection and try again.');
+        } finally {
+          setIsImporting(false);
+        }
+        return;
+      }
       if (target === 'export') {
         const vault = await soundcheckDb.loadExportVault();
         if (!vault) {
@@ -832,10 +856,10 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!clean) return;
     setFolders((prev) => {
       const next = [...prev, { id: `fld_${Date.now()}`, name: clean, playlistIds: [] }];
-      void soundcheckDb.saveFolders(next);
+      if (dataMode !== 'sample') void soundcheckDb.saveFolders(next);
       return next;
     });
-  }, []);
+  }, [dataMode]);
 
   const togglePlaylistInFolder = useCallback((folderId: string, playlistId: string) => {
     setFolders((prev) => {
@@ -847,18 +871,18 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           playlistIds: exists ? f.playlistIds.filter((id) => id !== playlistId) : [...f.playlistIds, playlistId],
         };
       });
-      void soundcheckDb.saveFolders(next);
+      if (dataMode !== 'sample') void soundcheckDb.saveFolders(next);
       return next;
     });
-  }, []);
+  }, [dataMode]);
 
   const togglePinPlaylist = useCallback((playlistId: string) => {
     setPinnedPlaylistIds((prev) => {
       const next = prev.includes(playlistId) ? prev.filter((id) => id !== playlistId) : [playlistId, ...prev];
-      void soundcheckDb.savePinned(next);
+      if (dataMode !== 'sample') void soundcheckDb.savePinned(next);
       return next;
     });
-  }, []);
+  }, [dataMode]);
 
   const scope = [dataMode, profile.accountId, dataMode === 'export' ? importSummary?.importedAt : ''].join('/');
   const actionHistory = allActions.filter(record => record.scope === scope);
@@ -891,6 +915,15 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     let failure = '';
     try {
       try {
+        const { actionType, diffs } = pendingMutation.plan;
+        if (backend instanceof LiveSpotifyBackend) {
+          if (actionType === 'prune_stale' || actionType === 'prune_stale_likes') {
+            await backend.verifyStaleRemoval(diffs.map(row => row.uri!));
+          }
+          if (diffs.some(row => row.op === 'add' && row.uri?.startsWith('spotify:local:'))) {
+            throw new Error('Spotify cannot copy local files. Choose a playlist without local tracks.');
+          }
+        }
         await pendingMutation.execute(backend);
       } catch (err) {
         if (!liveUndo || !(liveUndo.orders.length || liveUndo.removedUris.length || liveUndo.created.length)) throw err;
@@ -918,7 +951,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       };
       setActionHistory((prev) => {
         const next = [record, ...prev].slice(0, 25);
-        void soundcheckDb.saveActionHistory(next);
+        if (backend.mode !== 'demo') void soundcheckDb.saveActionHistory(next);
         return next;
       });
       setPendingMutation(null);
@@ -952,10 +985,11 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         }
         setActionHistory((prev) => {
           const next = prev.map((a) => (a.id === actionId ? { ...a, undone: true } : a));
-          void soundcheckDb.saveActionHistory(next);
+          if (backend.mode !== 'demo') void soundcheckDb.saveActionHistory(next);
           return next;
         });
-        pushToast('Restored snapshot before ' + target.title + '.');
+        setToasts(prev => prev.filter(t => t.actionId !== target.id));
+        pushToast('Undid “' + target.title + '”.');
         await syncFromBackend(backend);
       } catch (err) {
         pushToast(err instanceof Error ? err.message : 'Restore failed. Refresh and try again.');

@@ -115,3 +115,70 @@ test('history alone supports playlist creation without inventing likes', async (
     await page.getByTestId('dry-run-cancel').click();
   }
 });
+
+test('practice edits use only selected rows, undo locally and disappear on exit', async ({ page }, info) => {
+  const writes: string[] = [];
+  page.on('request', req => {
+    if (req.url().includes('api.spotify.com')) writes.push(req.method());
+  });
+  await page.goto('#/');
+  await page.getByTestId('try-library').click();
+  await expect(page.getByTestId('data-mode-pill')).toHaveText('Practice');
+  const wizard = page.getByTestId('guided-wizard-modal');
+  for (const tool of ['clean-stale', 'deduplicate', 'sweep-podcasts', 'pack-commute', 'smart-playlist']) {
+    await page.getByTestId('wizard-launch-' + tool).click();
+    await page.getByTestId('wizard-next-btn').click();
+    if (tool === 'clean-stale' || tool === 'deduplicate') {
+      await wizard.getByText('Clear selection').click();
+      await expect(page.getByTestId('wizard-next-btn')).toBeDisabled();
+      await wizard.getByRole('checkbox').first().check();
+      if (tool === 'deduplicate') {
+        await page.screenshot({ path: info.outputPath('review.jpg'), animations: 'disabled' });
+        const audit = await new AxeBuilder({ page }).include('.modal-panel').withRules(['label', 'button-name', 'color-contrast']).analyze();
+        expect(audit.violations.map(v => v.nodes.map(n => n.target))).toEqual([]);
+      }
+    }
+    await page.getByTestId('wizard-next-btn').click();
+    await page.getByTestId('wizard-finish-btn').click();
+    const preview = page.getByTestId('dry-run-modal');
+    await expect(preview).toContainText('Practice only');
+    if (tool === 'clean-stale' || tool === 'deduplicate') await expect(preview.locator('.diff-item')).toHaveCount(1);
+    await page.getByTestId('dry-run-confirm').click();
+    await expect(preview).toBeHidden();
+    await page.getByTestId('history-btn').click();
+    await page.getByRole('button', { name: /Undo & Restore/ }).click();
+    await expect(page.getByText('Restored', { exact: true }).first()).toBeVisible();
+    await page.keyboard.press('Escape');
+  }
+  await page.getByTestId('data-mode-pill').click();
+  await page.getByText('Exit practice', { exact: true }).click();
+  await expect(page.getByTestId('welcome')).toBeVisible();
+  await page.getByTestId('try-library').click();
+  await expect(page.getByTestId('history-btn')).toHaveText('0');
+  expect(writes).toEqual([]);
+});
+
+test('practice Workbench previews rules, merge, split and bridge on both layouts', async ({ page }) => {
+  await page.goto('#/');
+  await page.getByTestId('try-library').click();
+  await page.getByTestId('data-mode-pill').waitFor();
+  await page.goto('#/workbench');
+  const id = (name: string) => page.getByTestId(name);
+  const preview = async (button: ReturnType<typeof id>) => {
+    await button.click();
+    await expect(id('dry-run-confirm')).toBeEnabled();
+    await id('dry-run-cancel').click();
+  };
+  await id('wb-tab-smart').click();
+  await page.getByRole('button', { name: 'Low-skip favorites' }).click();
+  await preview(id('save-rules-btn'));
+  await page.getByLabel('Rule 1 field').selectOption('title');
+  await expect(page.getByLabel('Rule 1 comparison')).toHaveValue('contains');
+  await expect(id('save-rules-btn')).toBeDisabled();
+  await id('ux-power-btn').click();
+  await id('wb-tab-ops').click();
+  await preview(id('merge-playlists-btn'));
+  await preview(id('split-bucket-btn').first());
+  await id('wb-tab-bridge').click();
+  await preview(page.getByRole('button', { name: 'Save Sonic Bridge Playlist' }));
+});

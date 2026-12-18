@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ArrowUpRight, AudioLines, ChevronDown, LockKeyhole, Upload } from 'lucide-react';
+import { ArrowUpRight, AudioLines, ChevronDown, Disc3, LockKeyhole, Upload } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 
 export function Welcome() {
@@ -35,7 +35,7 @@ export function Welcome() {
             Sign in with Spotify <ArrowUpRight size={19} />
           </button>
           <button type="button" className="btn" disabled={isImporting} onClick={() => picker.current?.click()}>
-            <Upload size={17} /> {isImporting ? 'Reading your files…' : 'Import Spotify export'}
+            <Upload size={17} /> {isImporting ? 'Loading…' : 'Import Spotify export'}
           </button>
           <input ref={picker} hidden type="file" multiple accept=".zip,.json" data-testid="export-file-input"
             aria-label="Choose Spotify export" onChange={event => {
@@ -47,8 +47,13 @@ export function Welcome() {
         {(importError || auth.errorMessage) && <p role="alert">{importError || auth.errorMessage}</p>}
         {hasExportVault && <button className="range-link" onClick={() => void switchDataMode('export')}>Reopen saved export</button>}
         <div className="privacy-note"><LockKeyhole size={15} /> Imported files stay in this browser.</div>
+        <button className="range-link practice-link" disabled={isImporting}
+          onClick={() => void switchDataMode('sample')} data-testid="try-library">
+          <Disc3 size={18} /> Explore a practice library <ArrowUpRight size={15} />
+        </button>
         <details>
           <summary>Which option should I use? <ChevronDown size={17} /></summary>
+          <p>Try the tools with a fictional library. Practice edits disappear when you leave or reload.</p>
           <p>Sign in to review your library and edit playlists. Spotify provides up to 50 recent music plays and some episode progress.</p>
           <p>For full listening stats, request Extended Streaming History in <a target="_blank" rel="noreferrer" href="https://www.spotify.com/account/privacy/">Spotify privacy settings</a>. Drop the ZIP or JSON files here. Edits to an import stay local.</p>
           <button type="button" className="range-link" onClick={() => navigate('/data')}>Connection settings <ArrowUpRight size={15} /></button>

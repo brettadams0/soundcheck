@@ -278,3 +278,34 @@ h2[id], #story, details, [data-testid=purge-vault-btn] { scroll-margin-top: 110p
   .modal-header, .drawer-header { max-height: 35dvh; overflow: auto }
   .modal-header .btn-icon, .drawer-header .btn-icon { position: sticky; top: 0 }
 }
+
+.mobile-playlist { display: none }
+@media (max-width: 640px) {
+  .grid-sidebar:not([data-tool=curator]) > aside { display: none }
+  .mobile-playlist { display: grid; gap: 7px; min-width: 0 }
+  .mobile-playlist select { width: 100%; min-width: 0 }
+  .tabs[aria-label="Workbench sections"] { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); width: 100% }
+}
+.review-choices { max-height: min(44dvh, 390px) }
+.review-choices label { justify-content: flex-start; cursor: pointer; min-height: 55px; font-size: .94rem; overflow-wrap: anywhere }
+.review-choices label:hover { background: var(--bg-surface-alt) }
+.review-choices input { width: 18px; height: 18px; accent-color: var(--accent-brand); flex: none }
+.review-choices .muted { display: block; font-size: .86rem; margin-top: 3px }
+.wizard-step-strip { position: relative; padding-bottom: 10px; border-bottom: 3px solid var(--bg-surface-sunk); margin-bottom: 0 }
+.wizard-step-strip::after {
+  content: ""; position: absolute; bottom: -3px; height: 3px; background: var(--accent-brand);
+  width: 100%; transform-origin: left; transform: scaleX(.33333); border-radius: 4px;
+}
+.wizard-step-strip[data-step="2"]::after { transform: scaleX(.66667) }
+.wizard-step-strip[data-step="3"]::after { transform: scaleX(1) }
+.wizard-content { min-width: 0; flex-shrink: 0 }
+.mode-dot.sample { background: var(--accent-brass) }
+@media (prefers-reduced-motion: no-preference) {
+  .wizard-step-strip::after { transition: transform .38s var(--ease-out) }
+  .wizard-step-pill { transition: color .2s, background .2s }
+  .wizard-step-strip ~ .wizard-content { animation: step-in .32s var(--ease-out) backwards }
+  @keyframes step-in { from { opacity: 0; transform: translateY(9px) } }
+  .review-choices input:checked { animation: engage .22s var(--ease-out) }
+  .wizard-card-icon { transition: transform .3s var(--ease-out) }
+  .wizard-card:is(:hover,:focus-within) .wizard-card-icon { transform: rotate(-8deg) scale(1.09) }
+}

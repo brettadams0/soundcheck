@@ -104,7 +104,7 @@ export const HomePage: React.FC = () => {
         <div>
           <h1 className="page-title">Soundcheck<span>.</span></h1>
           {uxMode === 'guided' ? (
-            <p className="page-subtitle" data-testid="guided-hint">Explore your listening history, organize playlists and catch up on podcasts.</p>
+            <p className="page-subtitle" data-testid="guided-hint">{dataMode === 'sample' ? 'Try the tools on a sample library. Changes disappear when you exit or reload.' : 'Explore your listening history, organize playlists and catch up on podcasts.'}</p>
           ) : (
             <div className="power-tools" data-testid="power-tools">
               <strong>Power</strong>
@@ -115,7 +115,12 @@ export const HomePage: React.FC = () => {
           )}
         </div>
         <div className="page-actions">
-          {dataMode === 'live' ? (
+          {dataMode === 'sample' ? (
+            <>
+              <button className="btn btn-ink" onClick={() => navigate('/analytics')}>Explore analytics <ArrowRight size={15} /></button>
+              <button className="btn" onClick={() => navigate('/data')}>Exit practice</button>
+            </>
+          ) : dataMode === 'live' ? (
             <>
               <button
                 type="button"
@@ -214,7 +219,7 @@ export const HomePage: React.FC = () => {
         <div className="row-between row-wrap">
           <h2 className="card-title">{isLiveApiOnly ? 'Recent listening estimates' : 'Your listening'}</h2>
           <button type="button" className="range-link" onClick={() => navigate('/analytics')}>
-            {isLiveApiOnly ? 'Spotify' : 'Export'} · {isLiveApiOnly ? 'Up to 50 tracks + episode progress' : ({ '30d': '30 days', '6m': '6 months', '1y': '1 year', all: 'All time' })[dateRange]}{contentFilter !== 'all' && ' · ' + contentFilter} <ArrowRight size={15} />
+            {isLiveApiOnly ? 'Spotify' : dataMode === 'sample' ? 'Practice' : 'Export'} · {isLiveApiOnly ? 'Up to 50 tracks + episode progress' : ({ '30d': '30 days', '6m': '6 months', '1y': '1 year', all: 'All time' })[dateRange]}{contentFilter !== 'all' && ' · ' + contentFilter} <ArrowRight size={15} />
           </button>
         </div>
         <div className="grid-4 overview" aria-label="Listening overview metrics">
@@ -252,11 +257,11 @@ export const HomePage: React.FC = () => {
           )}
         </div>
         <div className="kpi-tile">
-          <span className="section-label">Library health</span>
+          <span className="section-label">Playlist health · {analytics.playlistHealth.length} loaded</span>
           <span className="kpi-value">
-            {library.playlists.length
+            {analytics.playlistHealth.length
               ? <AnimatedNumber value={avgHealth} format={(n) => `${Math.round(n)}/100`} />
-              : 'No playlists'}
+              : library.playlists.length ? 'Load a playlist' : 'No playlists'}
           </span>
           <span className="kpi-meta">
             {library.likedTracks.length} likes · {library.playlists.length} playlists · {library.savedEpisodes.length} episodes
