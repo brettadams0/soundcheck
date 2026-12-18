@@ -476,7 +476,7 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await page.goto('?code=oauth_code_123&state=pkce_state_ok#/');
 
     await expect(page.getByTestId('data-mode-pill')).toContainText('Brett Live', { timeout: 10_000 });
-    await expect(page.getByText('Live OAuth Track').first()).toBeVisible();
+    await expect(page.getByText('Live OAuth Track', { exact: true })).toBeVisible();
     expect(errors).toEqual([]);
 
     // Sign out cleanly

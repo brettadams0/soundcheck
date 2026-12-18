@@ -103,7 +103,7 @@ export const HomePage: React.FC = () => {
       <header className="studio-hero">
         {lead ? (
           <button className="record" type="button" data-testid="featured-record"
-            aria-label={`Top ${lead.entityType} details for ${lead.name}`}
+            aria-label={`SC #1 · ${lead.name} — view ${lead.entityType} details`}
             title={`#1 · ${lead.name} · View details`}
             onClick={() => openEntity({ type: lead.entityType, id: lead.id })}>
             <span className="record-label" aria-hidden="true"><span>SC</span></span>
