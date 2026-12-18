@@ -82,7 +82,7 @@ export const SonicRadar: React.FC<SonicRadarProps> = ({ vector }) => {
         viewBox="0 0 330 296"
         className="chart-svg"
         style={{ maxWidth: 330, margin: '0 auto' }}
-        role="img"
+        role="group"
         aria-label="6-axis sonic profile radar"
       >
         {[25, 50, 75, 100].map((lvl) => (
@@ -103,13 +103,14 @@ export const SonicRadar: React.FC<SonicRadarProps> = ({ vector }) => {
             <g
               key={axis.key}
               tabIndex={0}
-              role="button"
+              role="img"
               aria-label={`${axis.label}: ${vector[axis.key]} out of 100. ${axis.explain}`}
+              onClick={() => setActiveAxis(axis.key)}
               onMouseEnter={() => setActiveAxis(axis.key)}
               onMouseLeave={() => setActiveAxis(null)}
               onFocus={() => setActiveAxis(axis.key)}
               onBlur={() => setActiveAxis(null)}
-              style={{ cursor: 'pointer', outline: 'none' }}
+              style={{ cursor: 'pointer', outlineOffset: 3 }}
             >
               <line
                 x1={cx}
@@ -155,6 +156,7 @@ export const SonicRadar: React.FC<SonicRadarProps> = ({ vector }) => {
               fill={isActive ? 'var(--ink-primary)' : 'var(--accent-music)'}
               stroke="var(--bg-surface)"
               strokeWidth={1.5}
+              onClick={() => setActiveAxis(axis.key)}
               onMouseEnter={() => setActiveAxis(axis.key)}
               onMouseLeave={() => setActiveAxis(null)}
               style={{ cursor: 'pointer', transition: 'r 120ms var(--ease-out)' }}

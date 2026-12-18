@@ -9,6 +9,7 @@ import { useDialogFocus } from '../utils/useDialogFocus';
 
 export const EntityDetailDrawer: React.FC = () => {
   const {
+    dataMode, liveAnalyticsScope,
     activeEntity,
     closeEntity,
     streams,
@@ -47,6 +48,7 @@ export const EntityDetailDrawer: React.FC = () => {
 
   if (!activeEntity || !stats) return null;
 
+  const estimated = dataMode === 'live' && liveAnalyticsScope === 'live_api';
   const item = /^spotify:(track|episode):([a-zA-Z0-9]{22})$/.exec(resolvedUri);
   const url = item ? `https://open.spotify.com/${item[1]}/${item[2]}`
     : /^https:\/\/open\.spotify\.com\/(album|artist|show|playlist)\/[a-zA-Z0-9]{22}/.test(stats.spotifyUrl) ? stats.spotifyUrl
@@ -106,22 +108,22 @@ export const EntityDetailDrawer: React.FC = () => {
 
           <div className="grid-2" style={{ gap: 10 }}>
             <div className="card card-compact">
-              <div className="section-label">Listening time</div>
+              <div className="section-label">{estimated ? 'Estimated time' : 'Listening time'}</div>
               <div className="kpi-value" style={{ fontSize: '1.3rem', marginTop: 4 }}>
                 {formatMinutesHuman(stats.totalMinutes)}
               </div>
-              <div className="text-xs muted">{stats.totalStreams} plays logged</div>
+              <div className="text-xs muted">{stats.totalStreams} {estimated ? 'recent or progress entries' : 'plays logged'}</div>
             </div>
             <div className="card card-compact">
-              <div className="section-label">Completion</div>
+              <div className="section-label">{estimated ? 'Listening history' : 'Not skipped'}</div>
               <div className="kpi-value" style={{ fontSize: '1.3rem', marginTop: 4 }}>
-                {100 - stats.skipRatePct}%
+                {estimated || !stats.totalStreams ? '—' : `${100 - stats.skipRatePct}%`}
               </div>
-              <div className="text-xs muted">{stats.skipRatePct}% skip rate</div>
+              <div className="text-xs muted">{estimated ? 'Import an archive for skips and dates.' : `${stats.skipRatePct}% skip rate`}</div>
             </div>
           </div>
 
-          <div className="card card-compact stack-sm">
+          {!(estimated && stats.kind === 'podcast') && <div className="card card-compact stack-sm">
             <div className="row-between">
               <span className="section-label">Timeline</span>
               <span className="font-mono text-xs muted">
@@ -149,7 +151,7 @@ export const EntityDetailDrawer: React.FC = () => {
             ) : (
               <p className="text-xs muted">No direct streaming events matched in this window.</p>
             )}
-          </div>
+          </div>}
 
           {stats.playlistsContaining.length > 0 && (
             <div className="stack-sm">

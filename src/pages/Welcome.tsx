@@ -45,6 +45,9 @@ export function Welcome() {
         </div>
         {isImporting && <p role="status">Large archives can take a moment.</p>}
         {(importError || auth.errorMessage) && <p role="alert">{importError || auth.errorMessage}</p>}
+        {auth.status === 'error' && auth.refreshToken && (
+          <button className="range-link" onClick={() => window.location.reload()}>Retry Spotify sync</button>
+        )}
         {hasExportVault && <button className="range-link" onClick={() => void switchDataMode('export')}>Reopen saved export</button>}
         <div className="privacy-note"><LockKeyhole size={15} /> Imported files stay in this browser.</div>
         <button className="range-link practice-link" disabled={isImporting}

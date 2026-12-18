@@ -15,45 +15,48 @@ export function buildAudioPersona(
   analytics: AnalyticsSummary,
   profile: UserProfile,
 ): AudioPersona {
-  const topGenre = analytics.topGenres[0]?.name ?? 'Indie';
+  const topGenre = analytics.topGenres[0]?.name ?? 'No genre data';
   const topArtist = analytics.topArtists[0]?.name ?? 'Your Favorite Artist';
   const topShow = analytics.topShows[0]?.name ?? 'Your Top Podcast';
 
   let archetype = 'The Analog Archivist';
-  let tagline = 'Warm textures, patient albums, and a curiously disciplined podcast feed.';
+  let tagline = 'A few familiar names keep finding their way back onto the turntable.';
 
-  if (analytics.podcastSharePct >= 35 && analytics.obscurityIndex >= 50) {
-    archetype = 'The Midnight Crate Digger & Commute Essayist';
-    tagline = 'Deep cuts after dark, long-form design & tech storytelling by daylight.';
+  if (!analytics.totalStreams) {
+    archetype = 'No listening sample';
+    tagline = 'Try a different period or import your listening history.';
+  } else if (analytics.podcastSharePct >= 35 && analytics.obscurityIndex >= 50) {
+    archetype = 'The Double-Sided Selector';
+    tagline = 'Podcasts on side A. A wide mix of artists on the flip side.';
   } else if (analytics.obscurityIndex >= 62) {
     archetype = 'The Sub-Surface Tape Collector';
-    tagline = 'You treat mainstream charts as a polite suggestion and live three shelves deeper.';
+    tagline = 'Your listening stretches well beyond the first five names on the sleeve.';
   } else if (analytics.sonicRadar.energy >= 72) {
     archetype = 'The Tempo-Locked Selector';
     tagline = 'Kinetic grooves, crisp transitions, and playlists built for forward motion.';
   } else if (analytics.podcastSharePct >= 45) {
     archetype = 'The Curious Feed Curator';
-    tagline = 'Your queue reads like a well-edited magazine with a killer vinyl intermission.';
+    tagline = 'Spoken stories take up a big slice of your listening time.';
   }
 
   const dnaTraits = [
     analytics.chronotype.label,
     `${analytics.musicSharePct}% Music / ${analytics.podcastSharePct}% Podcasts`,
-    `Deep cuts ${analytics.obscurityIndex}/100`,
-    `Estimated listening age ${analytics.listeningAge}`,
-    `${analytics.completionRatePct}% Completion`,
+    `${analytics.obscurityIndex}% beyond your top five`,
+    analytics.listeningAge ? `Estimated listening age ${analytics.listeningAge}` : 'Release years unavailable',
+    analytics.liveEstimate ? 'Recent estimates' : `${analytics.completionRatePct}% not skipped`,
   ];
 
   const receipts = [
     {
       label: 'Top artist',
       value: topArtist,
-      note: `${formatMinutesHuman(analytics.topArtists[0]?.minutes ?? 0)} across ${analytics.topArtists[0]?.streams ?? 0} plays`,
+      note: analytics.liveEstimate ? 'Spotify ranking' : `${formatMinutesHuman(analytics.topArtists[0]?.minutes ?? 0)} across ${analytics.topArtists[0]?.streams ?? 0} plays`,
     },
     {
       label: 'Top podcast',
       value: topShow,
-      note: `${formatMinutesHuman(analytics.topShows[0]?.minutes ?? 0)} across ${analytics.topShows[0]?.streams ?? 0} plays`,
+      note: analytics.liveEstimate ? 'Based on episode progress' : `${formatMinutesHuman(analytics.topShows[0]?.minutes ?? 0)} across ${analytics.topShows[0]?.streams ?? 0} plays`,
     },
     {
       label: 'Busiest hour',
@@ -71,14 +74,14 @@ export function buildAudioPersona(
       note: `Warmth ${analytics.sonicRadar.warmth}/100 · Depth ${analytics.sonicRadar.depth}/100 · Eclecticism ${analytics.sonicRadar.eclecticism}/100.`,
     },
     {
-      label: 'Discovery',
-      value: `${analytics.discovery.discoveryRatePct}% discoveries`,
-      note: `${analytics.uniqueArtists} artists and ${analytics.uniqueShows} shows in this period.`,
+      label: 'Listening range',
+      value: `${analytics.uniqueArtists} artists · ${analytics.uniqueShows} shows`,
+      note: 'Distinct names in this period.',
     },
   ];
 
   const skippedCount = analytics.mostSkippedYetLiked.length;
-  const friendlyCritique = `Liner Note Critique: You keep ${skippedCount} songs in Liked Songs that you skip like a hot stove, hoard ${analytics.podcastAnalytics.backlogHours} hours of saved podcasts as if a six-week flight is imminent, and somehow convince yourself ${topArtist} counts as "background music" at ${analytics.chronotype.peakHour}:00. Respectfully: impeccable taste, mildly chaotic shelf hygiene.`;
+  const friendlyCritique = !analytics.topArtists.length ? 'Explore another period or include music for an artist profile.' : analytics.liveEstimate ? `Your recent rotation leans toward ${topArtist}. The encore is up to you.` : `Liner Note Critique: You keep ${skippedCount} songs in Liked Songs that you skip like a hot stove, hoard ${analytics.podcastAnalytics.backlogHours} hours of saved podcasts as if a six-week flight is imminent, and somehow convince yourself ${topArtist} counts as "background music" at ${analytics.chronotype.peakHour}:00. Respectfully: impeccable taste, mildly chaotic shelf hygiene.`;
 
   const tasteCodePayload: TasteCodePayload = {
     v: 1,
@@ -105,6 +108,8 @@ export function buildAudioPersona(
     tagline,
     dnaTraits,
     receipts: receipts.filter(row => {
+      if (analytics.liveEstimate && ['Longest Streak', 'Listening range'].includes(row.label)) return false;
+      if (row.label === 'Busiest hour' && !analytics.polarClock.some(slot => slot.totalMin)) return false;
       if (row.label === 'Top podcast') return analytics.topShows.length > 0;
       if (row.label === 'Top artist') return analytics.topArtists.length > 0;
       if (row.label === 'Top genre') return analytics.topGenres.length > 0;

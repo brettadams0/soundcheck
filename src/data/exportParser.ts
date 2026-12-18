@@ -103,7 +103,6 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
     uri: string,
     episodeName: string,
     showName: string,
-    ts: string,
     msPlayed: number,
     skipped: boolean,
   ) => {
@@ -132,7 +131,7 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
         category: 'Podcast',
         description: 'Imported from Streaming History.',
         totalEpisodes: epUris.size,
-        lastReleaseDate: ts,
+        lastReleaseDate: '',
         followed: true,
         avgEpisodeMin: avgMin,
         spotifyUrl: 'https://open.spotify.com/',
@@ -140,9 +139,6 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
     } else {
       existingShow.totalEpisodes = Math.max(existingShow.totalEpisodes, epUris.size);
       existingShow.avgEpisodeMin = avgMin;
-      if (ts > existingShow.lastReleaseDate) {
-        existingShow.lastReleaseDate = ts;
-      }
     }
 
     const spotifyEpId = uri.startsWith('spotify:episode:') ? uri.split(':').pop()! : null;
@@ -158,7 +154,7 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
         showName: resolvedShow,
         publisher: existingShow?.publisher ?? resolvedShow,
         description: '',
-        releaseDate: ts,
+        releaseDate: '',
         durationMs: Math.max(msPlayed, 60_000),
         resumePoint: { fullyPlayed: !skipped, resumePositionMs: msPlayed },
         saved: true,
@@ -173,9 +169,7 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
         resumePositionMs: accumulatedMs,
       };
       existingEp.durationMs = Math.max(existingEp.durationMs, accumulatedMs);
-      if (ts > existingEp.releaseDate) {
-        existingEp.releaseDate = ts;
-      }
+      existingEp.hasResumePoint = true;
     }
   };
 
@@ -184,7 +178,7 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
     trackName: string,
     artistName: string,
     albumName: string,
-    ts: string,
+    _ts: string,
     msPlayed: number,
   ) => {
     if (trackCatalog.has(uri)) return;
@@ -198,7 +192,7 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
       artistNames: [artistName],
       albumId: makeSlugId('alb', `${artistName}_${albumName}`),
       albumName: albumName || 'Unknown Album',
-      releaseYear: Number(ts.slice(0, 4)) || 2024,
+      releaseYear: 0, // Export timestamps describe plays or saves, not releases.
       durationMs: Math.max(180_000, msPlayed),
       genres: inferGenresFromMetadata(artistName, albumName),
 
@@ -258,7 +252,7 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
             category: 'Podcast',
             description: String(clean.description ?? ''),
             totalEpisodes: 0,
-            lastReleaseDate: new Date().toISOString(),
+            lastReleaseDate: '',
             followed: true,
             avgEpisodeMin: 38,
             spotifyUrl: rawUri.startsWith('spotify:show:')
@@ -287,7 +281,8 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
             showName,
             publisher: existingShow?.publisher ?? showName,
             description: '',
-            releaseDate: new Date().toISOString(),
+            releaseDate: String(clean.releaseDate ?? ''),
+            hasResumePoint: progress?.hasResumePoint ?? !!progress,
             durationMs: progress?.durationMs ?? 2_100_000,
             resumePoint: progress?.resumePoint ?? { fullyPlayed: false, resumePositionMs: 0 },
             saved: true,
@@ -342,7 +337,7 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
               episode: {
                 id: uri.split(':').pop()!, uri, name: epName,
                 showId: makeSlugId('show', showName), showName, publisher: showName,
-                description: '', releaseDate: String(ep.releaseDate ?? ri.addedDate ?? ''),
+                description: '', releaseDate: String(ep.releaseDate ?? ''),
                 durationMs: Number(ep.durationMs) || 0,
                 resumePoint: { fullyPlayed: false, resumePositionMs: 0 },
                 saved: false, spotifyUrl: 'https://open.spotify.com/',
@@ -450,7 +445,7 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
           if (!isPodcast && trackName && artistName) {
             registerTrackFromStream(uri, trackName, artistName, albumName ?? 'Album', ts, msPlayed);
           } else if (isPodcast && isNewEvent && resolvedShowName && resolvedEpisodeName) {
-            registerPodcastFromStream(uri, resolvedEpisodeName, resolvedShowName, ts, msPlayed, skipped);
+            registerPodcastFromStream(uri, resolvedEpisodeName, resolvedShowName, msPlayed, skipped);
           }
           continue;
         }
@@ -504,7 +499,7 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
           if (!isPodcast && trackName && artistName) {
             registerTrackFromStream(uri, trackName, artistName, 'Account Data', iso, msPlayed);
           } else if (isPodcast && isNewEvent && resolvedShowName && resolvedEpisodeName) {
-            registerPodcastFromStream(uri, resolvedEpisodeName, resolvedShowName, iso, msPlayed, skipped);
+            registerPodcastFromStream(uri, resolvedEpisodeName, resolvedShowName, msPlayed, skipped);
           }
         }
       }

@@ -31,6 +31,16 @@ const SMART_TEMPLATES: { id: string; label: string; desc: string; rules: SmartRu
     },
   },
   {
+    id: 'short-tracks',
+    label: 'Under four minutes',
+    desc: 'Up to 30 playable tracks shorter than four minutes.',
+    rules: {
+      combinator: 'AND',
+      conditions: [{ id: 'short', field: 'durationSec', operator: 'lt', value: '240' }],
+      limit: 30,
+    },
+  },
+  {
     id: 'late-night',
     label: 'Late-Night Analog & Ambient',
     desc: 'Ambient, neo-soul, or jazz tracks longer than 3.5 minutes.',
@@ -90,7 +100,7 @@ export const GuidedWizardModal: React.FC = () => {
   const [commuteMin, setCommuteMin] = useState(40);
   const [commuteMode, setCommuteMode] = useState<'podcast' | 'music' | 'mixed'>('mixed');
   const liveOnly = dataMode === 'live' && liveAnalyticsScope === 'live_api';
-  const [smartTemplateId, setSmartTemplateId] = useState<string>(liveOnly ? 'late-night' : 'zero-skip');
+  const [smartTemplateId, setSmartTemplateId] = useState<string>(liveOnly ? 'short-tracks' : 'zero-skip');
 
   const { candidates: staleMatches, note: staleNote, blocked: staleBlocked } = useStaleLikes(staleMonths, activeWizardId === 'clean-stale');
   const [includeEditions, setIncludeEditions] = useState(false);
@@ -115,13 +125,14 @@ export const GuidedWizardModal: React.FC = () => {
   const staleCandidates = staleMatches.filter((_, i) => !excluded.has(i));
   const dupeMatches = duplicates.filter((_, i) => !excluded.has(i));
   const podBuckets = useMemo(() => categorizeSavedEpisodes(library.savedEpisodes), [library.savedEpisodes]);
-  const podTargets =
+  const podMatches =
     podSweepKind === 'finished'
       ? podBuckets.finished
       : podSweepKind === 'abandoned'
         ? podBuckets.abandoned
         : podBuckets.staleOver6Mo;
 
+  const podTargets = podMatches.filter((_, i) => !excluded.has(i));
   const commuteResult = useMemo(
     () =>
       packCommuteQueue({
@@ -281,7 +292,7 @@ export const GuidedWizardModal: React.FC = () => {
       const uris = podTargets.map((e) => e.uri);
       requestMutation(
         {
-          title: `Sweep ${podSweepKind === 'finished' ? 'Finished' : podSweepKind === 'abandoned' ? 'Abandoned' : 'Stale (>6mo)'} Episodes`,
+          title: `Sweep ${podSweepKind === 'finished' ? 'Finished' : podSweepKind === 'abandoned' ? 'Partial' : 'Stale (>6mo)'} Episodes`,
           summary: `Remove ${uris.length} episodes from Your Episodes queue.`,
           targetName: 'Your Episodes',
           warnings: [],
@@ -527,7 +538,7 @@ export const GuidedWizardModal: React.FC = () => {
             <>
               {step === 1 && (
                 <div className="stack-md">
-                  <p className="text-sm">Choose which saved episodes in Your Episodes to sweep cleanly.</p>
+                  <p className="text-sm">Choose saved episodes to review. Episodes with unknown progress are excluded.</p>
                   <div className="tabs">
                     <button
                       type="button"
@@ -553,22 +564,9 @@ export const GuidedWizardModal: React.FC = () => {
                   </div>
                 </div>
               )}
-              {step === 2 && (
-                <div className="diff-list">
-                  {podTargets.map((e) => (
-                    <div key={e.id} className="diff-item">
-                      <div className="min-w-0">
-                        <div className="truncate" style={{ fontWeight: 600 }}>{e.name}</div>
-                        <div className="text-xs muted">{e.showName}</div>
-                      </div>
-                      <span className="badge badge-podcast">{Math.round(e.durationMs / 60_000)}m</span>
-                    </div>
-                  ))}
-                  {podTargets.length === 0 && (
-                    <div className="diff-item muted">No episodes in this sweep bucket.</div>
-                  )}
-                </div>
-              )}
+              {step === 2 && (podMatches.length ? reviewCleanup(podMatches.map(ep => ({
+                title: ep.name, detail: ep.showName + ' · ' + formatDurationMs(ep.durationMs),
+              }))) : <p className="text-sm muted">No matching episodes. Try a different filter.</p>)}
               {step === 3 && (
                 podTargets.length > 0 ? (
                   <div className="callout callout-ok">
@@ -664,7 +662,7 @@ export const GuidedWizardModal: React.FC = () => {
             <>
               {step === 1 && (
                 <div className="stack-sm">
-                  <p className="text-sm" role="status">{smartMatches.length} matches in {library.likedTracks.length ? 'Liked Songs' : 'imported tracks'}. {dataMode === 'export' && 'Spotify exports omit release dates. Year and genre filters use estimates.'}</p>
+                  <p className="text-sm" role="status">{smartMatches.length} matches in {library.likedTracks.length ? 'Liked Songs' : 'imported tracks'}. {dataMode === 'export' && 'Spotify exports omit release dates. Year filters skip unknown dates. Genres may be inferred.'}</p>
                   {liveOnly && <p className="text-sm">Import your streaming history to use skip rates. Spotify only provides recent plays.</p>}
                   {SMART_TEMPLATES.map((tpl) => (
                     <button
@@ -764,7 +762,8 @@ export const GuidedWizardModal: React.FC = () => {
                 }
                 setStep(step === 1 ? 2 : 3);
               }}
-              disabled={(activeWizardId === 'deduplicate' && (loadingPlaylist || blockedPlaylist || (step === 2 && !!duplicates.length && !matchCount))) ||
+              disabled={(activeWizardId === 'sweep-podcasts' && step === 2 && !matchCount) ||
+                (activeWizardId === 'deduplicate' && (loadingPlaylist || blockedPlaylist || (step === 2 && !!duplicates.length && !matchCount))) ||
                 (activeWizardId === 'clean-stale' && !matchCount)}
               data-testid="wizard-next-btn"
             >

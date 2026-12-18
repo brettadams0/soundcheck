@@ -1,6 +1,6 @@
 import type { AnalyticsSummary } from './analyticsEngine';
 import type { AudioPersona } from './personaEngine';
-import { formatDurationMs, formatMinutesHuman } from '../utils/format';
+import { formatMinutesHuman } from '../utils/format';
 import { hashString } from '../utils/prng';
 import { generateSleeveInnerSvg } from '../utils/sleeveArt';
 
@@ -80,7 +80,8 @@ function esc(s: string): string {
 }
 
 function trunc(s: string, max: number): string {
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+  const chars = Array.from(s);
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : s;
 }
 
 const ICEBERG_SEP = ' · ';
@@ -189,18 +190,29 @@ export function renderShareSvg(
   const p = PALETTES[opts.theme];
   const pad = 34;
 
+  const displayName = trunc(opts.displayName, 23);
+  const estimate = analytics.liveEstimate;
+  const fit = (names: string[], fontSize: number) => {
+    const available = width - 2 * (pad + 22);
+    const perName = available / Math.max(1, names.length) - 24;
+    return esc(names.map(name => {
+      const chars = Array.from(name);
+      while (chars.length > 2 && estimateSansWidth(chars.join(''), fontSize) > perName) chars.pop();
+      return trunc(name, chars.length);
+    }).join('  ·  '));
+  };
   let body = '';
 
   if (opts.template === 'receipt') {
-    const items = analytics.topTracks.slice(0, opts.aspect === '9:16' ? 12 : 8);
+    const items = (analytics.topTracks.length ? analytics.topTracks : analytics.topEpisodes).slice(0, opts.aspect === '9:16' ? 12 : 8);
     const totalMins = items.reduce((a, t) => a + t.minutes, 0);
     const rows = items
       .map((item, idx) => {
-        const y = 196 + idx * 34;
+        const y = 186 + idx * Math.floor((height - 302) / Math.max(1, items.length));
         return `
           <text x="${pad + 8}" y="${y}" font-family="${FONT_MONO}" font-size="12.5" fill="${p.ink}">${String(idx + 1).padStart(2, '0')}  ${esc(trunc(item.name.toUpperCase(), 24))}</text>
-          <text x="${width - pad - 8}" y="${y}" text-anchor="end" font-family="${FONT_MONO}" font-size="12.5" fill="${p.ink}">${Math.round(item.minutes)}m</text>
-          <text x="${pad + 34}" y="${y + 13}" font-family="${FONT_MONO}" font-size="10" fill="${p.muted}">${esc(trunc(item.subtitle, 30))} · ${item.streams}x</text>
+          <text x="${width - pad - 8}" y="${y}" text-anchor="end" font-family="${FONT_MONO}" font-size="12.5" fill="${p.ink}">${estimate && !item.streams ? 'RANK ONLY' : Math.round(item.minutes) + 'm'}</text>
+          <text x="${pad + 34}" y="${y + 13}" font-family="${FONT_MONO}" font-size="10" fill="${p.muted}">${esc(trunc(item.subtitle, 30))} ${estimate ? '' : `· ${item.streams}x`}</text>
         `;
       })
       .join('');
@@ -218,16 +230,16 @@ export function renderShareSvg(
     body = `
       <rect x="${pad - 6}" y="${pad - 6}" width="${width - (pad - 6) * 2}" height="${height - (pad - 6) * 2}" rx="4" fill="${p.panel}" stroke="${p.border}"/>
       <text x="${width / 2}" y="76" text-anchor="middle" font-family="${FONT_SANS}" font-weight="700" letter-spacing="-0.5" font-size="26" fill="${p.ink}">SOUNDCHECK</text>
-      <text x="${width / 2}" y="98" text-anchor="middle" font-family="${FONT_MONO}" font-size="10.5" letter-spacing="1.5" fill="${p.muted}">LISTENING RECEIPT · ${esc(opts.displayName.toUpperCase())}</text>
+      <text x="${width / 2}" y="98" text-anchor="middle" font-family="${FONT_MONO}" font-size="10.5" letter-spacing="1.5" fill="${p.muted}">LISTENING RECEIPT · ${esc(displayName.toUpperCase())}</text>
       <line x1="${pad + 8}" y1="118" x2="${width - pad - 8}" y2="118" stroke="${p.border}" stroke-dasharray="4 4"/>
       <text x="${pad + 8}" y="140" font-family="${FONT_MONO}" font-size="10.5" fill="${p.muted}">QTY  ITEM</text>
       <text x="${width - pad - 8}" y="140" text-anchor="end" font-family="${FONT_MONO}" font-size="10.5" fill="${p.muted}">TIME</text>
       <line x1="${pad + 8}" y1="154" x2="${width - pad - 8}" y2="154" stroke="${p.border}"/>
       ${rows}
       <line x1="${pad + 8}" y1="${footerY - 12}" x2="${width - pad - 8}" y2="${footerY - 12}" stroke="${p.border}" stroke-dasharray="4 4"/>
-      <text x="${pad + 8}" y="${footerY + 10}" font-family="${FONT_MONO}" font-size="12" font-weight="700" fill="${p.ink}">TOTAL (${analytics.totalStreams.toLocaleString()} PLAYS)</text>
+      <text x="${pad + 8}" y="${footerY + 10}" font-family="${FONT_MONO}" font-size="12" font-weight="700" fill="${p.ink}">${estimate ? 'RECENT ESTIMATE' : `TOTAL (${analytics.totalStreams.toLocaleString()} PLAYS)`}</text>
       <text x="${width - pad - 8}" y="${footerY + 10}" text-anchor="end" font-family="${FONT_MONO}" font-size="12" font-weight="700" fill="${p.accent}">${esc(totalStr)}</text>
-      <text x="${pad + 8}" y="${footerY + 28}" font-family="${FONT_MONO}" font-size="9.5" fill="${p.muted}">TOP ${items.length}: ${Math.round(totalMins)}m · MUS ${analytics.musicSharePct}% / POD ${analytics.podcastSharePct}% · OBSCURITY ${analytics.obscurityIndex}</text>
+      <text x="${pad + 8}" y="${footerY + 28}" font-family="${FONT_MONO}" font-size="9.5" fill="${p.muted}">TOP ${items.length}: ${Math.round(totalMins)}m · MUS ${analytics.musicSharePct}% / POD ${analytics.podcastSharePct}% · ${analytics.obscurityIndex}% BEYOND TOP 5</text>
       ${barcodeBars}
     `;
   } else if (opts.template === 'iceberg') {
@@ -274,7 +286,7 @@ export function renderShareSvg(
 
     body = `
       <text x="${pad}" y="62" font-family="${FONT_SANS}" font-weight="700" letter-spacing="-0.6" font-size="30" fill="${p.ink}">The Listening Iceberg</text>
-      <text x="${pad}" y="86" font-family="${FONT_MONO}" font-size="10.5" fill="${p.muted}">${esc(opts.displayName)} · OBSCURITY ${analytics.obscurityIndex}/100 · SOUNDCHECK</text>
+      <text x="${pad}" y="86" font-family="${FONT_MONO}" font-size="10.5" fill="${p.muted}">${esc(displayName)} · ${analytics.obscurityIndex}% BEYOND TOP 5 · SOUNDCHECK</text>
       ${shelves}
     `;
   } else if (opts.template === 'vinyl') {
@@ -284,7 +296,7 @@ export function renderShareSvg(
       .map(
         (t, i) => `
         <text x="${pad + 14}" y="${262 + i * 28}" font-family="monospace" font-size="12" fill="${p.ink}">A${i + 1}  ${esc(trunc(t.name, 26))}</text>
-        <text x="${width - pad - 14}" y="${262 + i * 28}" text-anchor="end" font-family="monospace" font-size="11" fill="${p.muted}">${esc(trunc(t.subtitle, 16))} · ${Math.round(t.minutes)}m</text>
+        <text x="${width - pad - 14}" y="${262 + i * 28}" text-anchor="end" font-family="monospace" font-size="11" fill="${p.muted}">${esc(trunc(t.subtitle, 16))} ${estimate ? '' : `· ${Math.round(t.minutes)}m`}</text>
       `,
       )
       .join('');
@@ -303,7 +315,7 @@ export function renderShareSvg(
       <circle cx="${width - pad - 56}" cy="${pad + 56}" r="14" fill="${p.accent}"/>
       <circle cx="${width - pad - 56}" cy="${pad + 56}" r="4" fill="${p.panel}"/>
       <text x="${pad + 18}" y="${pad + 42}" font-family="${FONT_MONO}" font-size="10.5" letter-spacing="1.2" fill="${p.muted}">LINER NOTES · CAT NO. SC-2026</text>
-      <text x="${pad + 18}" y="${pad + 82}" font-family="${FONT_SANS}" font-weight="700" font-size="24" fill="${p.ink}">${esc(trunc(persona.archetype, 28))}</text>
+      <text x="${pad + 18}" y="${pad + 82}" font-family="${FONT_SANS}" font-weight="700" font-size="21" fill="${p.ink}">${esc(trunc(persona.archetype, 27))}</text>
       <text x="${pad + 18}" y="${pad + 108}" font-family="${FONT_SANS}" font-size="12" fill="${p.muted}">${esc(trunc(persona.tagline, 56))}</text>
       <line x1="${pad + 14}" y1="${pad + 132}" x2="${width - pad - 14}" y2="${pad + 132}" stroke="${p.border}"/>
       <text x="${pad + 14}" y="232" font-family="${FONT_MONO}" font-size="10.5" font-weight="700" fill="${p.accent}">SIDE A — HEAVY ROTATION MUSIC (${analytics.musicSharePct}%)</text>
@@ -311,7 +323,7 @@ export function renderShareSvg(
       <line x1="${pad + 14}" y1="410" x2="${width - pad - 14}" y2="410" stroke="${p.border}"/>
       <text x="${pad + 14}" y="432" font-family="${FONT_MONO}" font-size="10.5" font-weight="700" fill="${p.secondary}">SIDE B — PODCAST COMPANIONS (${analytics.podcastSharePct}%)</text>
       ${sideBRows}
-      <text x="${pad + 14}" y="${height - pad - 18}" font-family="${FONT_MONO}" font-size="10" fill="${p.muted}">LISTENING AGE ${analytics.listeningAge} · ${analytics.chronotype.label.toUpperCase()} · BRETTADAMS.CA/SOUNDCHECK</text>
+      <text x="${pad + 14}" y="${height - pad - 18}" font-family="${FONT_MONO}" font-size="10" fill="${p.muted}">${estimate ? 'ESTIMATES' : analytics.listeningAge ? 'LISTENING AGE ' + analytics.listeningAge : 'ARCHIVE'} · ${analytics.chronotype.label.toUpperCase()} · BRETTADAMS.CA/SOUNDCHECK</text>
     `;
   } else if (opts.template === 'grid') {
     const n = opts.gridSize;
@@ -320,7 +332,7 @@ export function renderShareSvg(
     const gap = 8;
     const cell = Math.floor((gridArea - gap * (n - 1)) / n);
     const startX = Math.round((width - (cell * n + gap * (n - 1))) / 2);
-    const startY = 104;
+    const startY = Math.round((height - gridArea + 52) / 2);
 
     const clipDefs = Array.from({ length: n * n }, (_, idx) => {
       const col = idx % n;
@@ -358,7 +370,7 @@ export function renderShareSvg(
     body = `
       <defs>${clipDefs}</defs>
       <text x="${pad}" y="58" font-family="${FONT_SANS}" font-weight="700" letter-spacing="-0.5" font-size="28" fill="${p.ink}">${n}×${n} Rotation Grid</text>
-      <text x="${pad}" y="82" font-family="${FONT_MONO}" font-size="10.5" fill="${p.muted}">${esc(opts.displayName)} · ${formatMinutesHuman(analytics.totalMinutes).toUpperCase()} · SOUNDCHECK</text>
+      <text x="${pad}" y="82" font-family="${FONT_MONO}" font-size="10.5" fill="${p.muted}">${esc(displayName)} · ${estimate ? 'EST. ' : ''}${formatMinutesHuman(analytics.totalMinutes).toUpperCase()} · SOUNDCHECK</text>
       ${cells}
       <text x="${pad}" y="${height - pad + 4}" font-family="${FONT_MONO}" font-size="10" fill="${p.muted}">BRETTADAMS.CA/SOUNDCHECK</text>
     `;
@@ -373,24 +385,24 @@ export function renderShareSvg(
       <rect x="${pad - 4}" y="${pad - 4}" width="${width - (pad - 4) * 2}" height="${height - (pad - 4) * 2}" rx="8" fill="${p.panel}" stroke="${p.border}"/>
       <text x="${width / 2}" y="82" text-anchor="middle" font-family="${FONT_MONO}" font-size="10.5" letter-spacing="2.5" fill="${p.accent}">SOUNDCHECK PRESENTS</text>
       <text x="${width / 2}" y="128" text-anchor="middle" font-family="${FONT_SANS}" font-weight="700" letter-spacing="-1" font-size="38" fill="${p.ink}">SOUNDCHECK FEST</text>
-      <text x="${width / 2}" y="154" text-anchor="middle" font-family="${FONT_MONO}" font-size="10.5" fill="${p.muted}">CURATED BY ${esc(opts.displayName.toUpperCase())} · OBSCURITY ${analytics.obscurityIndex}/100</text>
+      <text x="${width / 2}" y="154" text-anchor="middle" font-family="${FONT_MONO}" font-size="10.5" fill="${p.muted}">CURATED BY ${esc(displayName.toUpperCase())} · ${analytics.obscurityIndex}% BEYOND TOP 5</text>
       <line x1="${pad + 36}" y1="178" x2="${width - pad - 36}" y2="178" stroke="${p.border}"/>
 
       <text x="${width / 2}" y="220" text-anchor="middle" font-family="${FONT_MONO}" font-size="10" letter-spacing="1.8" fill="${p.muted}">MAIN STAGE</text>
-      <text x="${width / 2}" y="260" text-anchor="middle" font-family="${FONT_SANS}" font-weight="700" font-size="28" fill="${p.ink}">${esc(headliners[0] ?? 'KHRUANGBIN')}</text>
-      <text x="${width / 2}" y="296" text-anchor="middle" font-family="${FONT_SANS}" font-weight="600" font-size="22" fill="${p.accent}">${esc(headliners.slice(1).join('   •   '))}</text>
+      <text x="${width / 2}" y="260" text-anchor="middle" font-family="${FONT_SANS}" font-weight="700" font-size="28" fill="${p.ink}">${fit([headliners[0] ?? '—'], 28)}</text>
+      <text x="${width / 2}" y="296" text-anchor="middle" font-family="${FONT_SANS}" font-weight="600" font-size="22" fill="${p.accent}">${fit(headliners.slice(1), 22)}</text>
 
       <text x="${width / 2}" y="350" text-anchor="middle" font-family="${FONT_MONO}" font-size="10" letter-spacing="1.8" fill="${p.muted}">SECOND STAGE</text>
-      <text x="${width / 2}" y="382" text-anchor="middle" font-family="${FONT_SANS}" font-size="15" font-weight="600" fill="${p.ink}">${esc(subliners.slice(0, 3).join('  ·  '))}</text>
-      <text x="${width / 2}" y="408" text-anchor="middle" font-family="${FONT_SANS}" font-size="14" fill="${p.ink}">${esc(subliners.slice(3, 6).join('  ·  '))}</text>
-      <text x="${width / 2}" y="438" text-anchor="middle" font-family="${FONT_MONO}" font-size="11" fill="${p.muted}">${esc(deepCuts.join('  /  '))}</text>
+      <text x="${width / 2}" y="382" text-anchor="middle" font-family="${FONT_SANS}" font-size="15" font-weight="600" fill="${p.ink}">${fit(subliners.slice(0, 3), 15)}</text>
+      <text x="${width / 2}" y="408" text-anchor="middle" font-family="${FONT_SANS}" font-size="14" fill="${p.ink}">${fit(subliners.slice(3, 6), 14)}</text>
+      <text x="${width / 2}" y="438" text-anchor="middle" font-family="${FONT_MONO}" font-size="11" fill="${p.muted}">${fit(deepCuts, 13)}</text>
 
       <line x1="${pad + 36}" y1="474" x2="${width - pad - 36}" y2="474" stroke="${p.border}"/>
       <text x="${width / 2}" y="506" text-anchor="middle" font-family="${FONT_MONO}" font-size="10" letter-spacing="1.8" fill="${p.secondary}">PODCAST TENT</text>
-      <text x="${width / 2}" y="538" text-anchor="middle" font-family="${FONT_SANS}" font-weight="600" font-size="18" fill="${p.ink}">${esc(podcastStage.slice(0, 3).join('  ·  '))}</text>
-      <text x="${width / 2}" y="566" text-anchor="middle" font-family="${FONT_SANS}" font-size="13" fill="${p.muted}">${esc(podcastStage.slice(3, 5).join('  ·  '))}</text>
+      <text x="${width / 2}" y="538" text-anchor="middle" font-family="${FONT_SANS}" font-weight="600" font-size="18" fill="${p.ink}">${fit(podcastStage.slice(0, 3), 18)}</text>
+      <text x="${width / 2}" y="566" text-anchor="middle" font-family="${FONT_SANS}" font-size="13" fill="${p.muted}">${fit(podcastStage.slice(3, 5), 13)}</text>
 
-      <text x="${width / 2}" y="${height - pad - 18}" text-anchor="middle" font-family="${FONT_MONO}" font-size="10" fill="${p.muted}">TOTAL ${formatDurationMs(analytics.totalMinutes * 60_000)} · BRETTADAMS.CA/SOUNDCHECK</text>
+      <text x="${width / 2}" y="${height - pad - 18}" text-anchor="middle" font-family="${FONT_MONO}" font-size="10" fill="${p.muted}">${estimate ? 'EST.' : 'TOTAL'} ${formatMinutesHuman(analytics.totalMinutes)} · BRETTADAMS.CA/SOUNDCHECK</text>
     `;
   }
 

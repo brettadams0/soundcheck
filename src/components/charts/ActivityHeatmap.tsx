@@ -6,11 +6,13 @@ interface ActivityHeatmapProps {
 }
 
 export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({ cells }) => {
-  const [selected, setSelected] = useState<HeatmapCell | null>(null);
+  const [date, setDate] = useState('');
+  const selected = cells.find(cell => cell.date === date);
+  const currentIndex = selected ? cells.indexOf(selected) : cells.length - 1;
   const cellSize = 11;
   const gap = 3;
   const step = cellSize + gap;
-  const width = 52 * step + 28;
+  const width = 53 * step + 28;
   const height = 7 * step + 18;
 
   const levelFill = (level: HeatmapCell['level']) => {
@@ -28,7 +30,7 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({ cells }) => {
           viewBox={`0 0 ${width} ${height}`}
           className="chart-svg"
           style={{ minWidth: 640 }}
-          role="img"
+          role="group"
           aria-label="52-week listening activity calendar heatmap"
         >
           {['Sun', 'Tue', 'Thu', 'Sat'].map((lbl, idx) => (
@@ -43,7 +45,7 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({ cells }) => {
               {lbl}
             </text>
           ))}
-          {cells.map((cell) => (
+          {cells.map((cell, index) => (
             <rect
               key={cell.date}
               x={26 + cell.week * step}
@@ -54,8 +56,19 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({ cells }) => {
               fill={levelFill(cell.level)}
               stroke={selected?.date === cell.date ? 'var(--ink-primary)' : 'none'}
               strokeWidth={1.2}
-              onMouseEnter={() => setSelected(cell)}
-              onClick={() => setSelected(cell)}
+              tabIndex={index === currentIndex ? 0 : -1}
+              role="img"
+              onMouseEnter={() => setDate(cell.date)}
+              onClick={() => setDate(cell.date)}
+              onFocus={() => setDate(cell.date)}
+              onKeyDown={event => {
+                const offset = { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1,
+                  Home: -index, End: cells.length - index - 1 }[event.key];
+                if (offset === undefined) return;
+                event.preventDefault();
+                const next = Math.max(0, Math.min(cells.length - 1, index + offset));
+                event.currentTarget.ownerSVGElement?.querySelectorAll('rect')[next]?.focus();
+              }}
               style={{ cursor: 'pointer' }}
             >
               <title>{`${cell.date}: ${cell.minutes}m across ${cell.streams} streams`}</title>
@@ -67,7 +80,7 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({ cells }) => {
         <span className="font-mono text-xs muted">
           {selected
             ? `${selected.date} · ${selected.minutes} min (${selected.streams} streams)`
-            : 'Hover or tap any day to inspect daily listening volume'}
+            : 'Tap a day or use the arrow keys to explore'}
         </span>
         <div className="row" style={{ gap: 4 }}>
           <span className="text-xs muted">Less</span>

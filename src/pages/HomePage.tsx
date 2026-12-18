@@ -94,13 +94,22 @@ export const HomePage: React.FC = () => {
         )
       : 100;
 
+  const lead = analytics.topTracks[0] ?? analytics.topEpisodes[0];
   const pinnedPlaylists = library.playlists.filter((p) => pinnedPlaylistIds.includes(p.id));
   const showById = new Map(library.followedShows.map((s) => [s.id, s]));
 
   return (
     <div className="stack-lg">
       <header className="studio-hero">
-        <div className="record" aria-hidden="true"><div className="record-label"><span>SC</span></div></div>
+        {lead ? (
+          <button className="record" type="button" data-testid="featured-record"
+            aria-label={`Top ${lead.entityType} details for ${lead.name}`}
+            title={`#1 · ${lead.name} · View details`}
+            onClick={() => openEntity({ type: lead.entityType, id: lead.id })}>
+            <span className="record-label" aria-hidden="true"><span>SC</span></span>
+            <span className="record-caption" aria-hidden="true">#1 · {lead.name}</span>
+          </button>
+        ) : <div className="record" aria-hidden="true"><div className="record-label"><span>SC</span></div></div>}
         <div>
           <h1 className="page-title">Soundcheck<span>.</span></h1>
           {uxMode === 'guided' ? (
@@ -242,7 +251,7 @@ export const HomePage: React.FC = () => {
               </>
             )}
           </span>
-          <div className="split-bar" aria-label={`Music ${analytics.musicSharePct} percent, Podcasts ${analytics.podcastSharePct} percent`}>
+          <div className="split-bar" role="img" aria-label={`Music ${analytics.musicSharePct} percent, Podcasts ${analytics.podcastSharePct} percent`}>
             <div className="split-bar-music" style={{ width: `${analytics.musicSharePct}%` }} />
             <div className="split-bar-podcast" style={{ width: `${analytics.podcastSharePct}%` }} />
           </div>
@@ -272,7 +281,7 @@ export const HomePage: React.FC = () => {
           <span className="kpi-value" style={{ fontSize: '1.05rem', fontFamily: 'var(--font-sans)', fontWeight: 600 }}>
             {analytics.totalStreams ? persona.archetype : 'No plays in this period'}
           </span>
-          {analytics.totalStreams > 0 && <span className="kpi-meta">Deep cuts score · {analytics.obscurityIndex}/100</span>}
+          {analytics.musicMinutes > 0 && <span className="kpi-meta">{analytics.obscurityIndex}% of music beyond your top five artists</span>}
         </div>
         </div>
       </section>
@@ -358,12 +367,12 @@ export const HomePage: React.FC = () => {
                   </div>
                 </div>
                 <span className="font-mono text-xs muted" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
-                  {formatMinutesHuman(item.minutes)}
+                  {isLiveApiOnly ? (item.streams ? `${item.streams} recent` : 'Rank only') : formatMinutesHuman(item.minutes)}
                 </span>
               </div>
             ))}
             {analytics.topTracks.length === 0 && (
-              <p className="text-sm muted">No track listening events in this window yet.</p>
+              <p className="text-sm muted">{isLiveApiOnly && contentFilter !== 'podcast' ? 'Spotify returned no track rankings for this period.' : 'No track listening events in this window yet.'}</p>
             )}
           </div>
         </div>
@@ -405,7 +414,7 @@ export const HomePage: React.FC = () => {
                   />
                   <div className="min-w-0">
                     <div className="truncate" style={{ fontWeight: 600 }}>{show.name}</div>
-                    <div className="truncate text-xs muted">{show.streams} episodes logged</div>
+                    <div className="truncate text-xs muted">{show.streams} episodes</div>
                   </div>
                 </div>
                 <span className="font-mono text-xs" style={{ color: 'var(--accent-podcast)', whiteSpace: 'nowrap', flexShrink: 0 }}>
@@ -496,7 +505,7 @@ export const HomePage: React.FC = () => {
                     className={`badge ${(health?.score ?? 80) >= 80 ? 'badge-ok' : 'badge-warn'}`}
                     style={{ flexShrink: 0 }}
                   >
-                    {health?.score ?? 100}/100
+                    {health ? `${health.score}/100` : 'Load to score'}
                   </span>
                 </div>
               );

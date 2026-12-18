@@ -117,14 +117,18 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       if (current.length !== order.after.length || current.some((item, i) => item.uri !== order.after[i])) {
         throw new Error('This playlist changed since the edit. Refresh and review its order before making changes.');
       }
-      await this.replacePlaylistItems(order.id, order.before);
+    }
+    // Validate every playlist before writing, including copies created by a split.
+    for (const order of change.orders) {
+      if (!change.created.includes(order.id)) await this.replacePlaylistItems(order.id, order.before);
     }
     for (const id of change.created) await this.deletePlaylist(id);
     if (change.removedUris.length) await this.saveUnifiedLibraryUris(change.removedUris);
   }
 
   private async prepareOrder(id: string) {
-    if (!this.journal || this.journal.created.includes(id)) return;
+    if (!this.journal) return;
+    if (this.journal.created.includes(id)) return this.journal.orders.find(order => order.id === id);
     const cached = this.cachedSnapshot.playlists.find(p => p.id === id);
     if (!cached || cached.readOnly) throw new Error('This playlist is read-only. Clone it first.');
     if (cached.itemsPending) throw new Error('Load the full playlist before editing.');
@@ -165,15 +169,12 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     retriedAuth = false,
   ): Promise<T> {
     if (this.getAccessTokenHook && !retriedAuth) {
-      try {
-        const fresh = await this.getAccessTokenHook();
-        if (fresh) this.accessToken = fresh;
-      } catch {
-        // Fall through with existing token; 401 handler below will deal with expiry
-      }
+      const fresh = await this.getAccessTokenHook();
+      if (fresh) this.accessToken = fresh;
     }
 
     const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
+    if (!url.startsWith(API_BASE + '/')) throw new Error('Invalid Spotify pagination link.');
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.accessToken}`,
       ...(init.headers as Record<string, string> | undefined),
@@ -201,9 +202,8 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     }
 
     if (resp.status === 403) {
-      const txt = await resp.text();
       throw new SpotifyApiError(
-        `Spotify returned 403 for this account. Development-mode Spotify apps only allow the owner and allowlisted emails — drop your Spotify export ZIP or use your own Client ID instead. ${txt.slice(0, 120)}`,
+        `Spotify denied access (403). Check your account access and granted permissions. Some followed playlists restrict access to their contents.`,
         403,
         'ALLOWLIST_403',
       );
@@ -235,8 +235,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       return this.request<T>(path, init, attempt + 1, retriedAuth);
     }
     if (!resp.ok) {
-      const txt = await resp.text();
-      throw new SpotifyApiError(`Spotify API error ${resp.status}: ${txt.slice(0, 180)}`, resp.status, 'HTTP_ERROR');
+      throw new SpotifyApiError(`Spotify request failed (HTTP ${resp.status}). Refresh before retrying.`, resp.status, 'HTTP_ERROR');
     }
 
     const contentType = resp.headers.get('content-type') ?? '';
@@ -254,8 +253,8 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     const artistIds = artists.map((a) => String(a.id ?? a.name ?? 'unknown'));
     const album = (raw.album as Record<string, unknown> | undefined) ?? {};
     const albumName = String(album.name ?? 'Single');
-    const releaseDate = String(album.release_date ?? '2024');
-    const releaseYear = Number(releaseDate.slice(0, 4)) || 2024;
+    const releaseDate = String(album.release_date ?? '');
+    const releaseYear = Number(releaseDate.slice(0, 4)) || 0;
     const extIds = (raw.external_ids as Record<string, unknown> | undefined) ?? {};
     const images = Array.isArray(album.images) ? (album.images as { url?: string }[]) : [];
     const genres = inferGenresFromMetadata(artistNames[0] ?? '', albumName);
@@ -269,7 +268,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       albumId: String(album.id ?? `alb_${id}`),
       albumName,
       releaseYear,
-      durationMs: Number(raw.duration_ms ?? 210_000),
+      durationMs: Number(raw.duration_ms ?? 0),
       isrc: typeof extIds.isrc === 'string' ? extIds.isrc : undefined,
       genres,
       addedAt,
@@ -320,14 +319,14 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       showName: String(show.name ?? fallbackShow?.name ?? 'Podcast'),
       publisher: String(show.publisher ?? fallbackShow?.publisher ?? 'Independent'),
       description: String(raw.description ?? ''),
-      releaseDate: String(raw.release_date ?? new Date().toISOString()),
+      releaseDate: String(raw.release_date ?? ''),
       addedAt,
-      durationMs: Number(raw.duration_ms ?? 1_800_000),
+      durationMs: Number(raw.duration_ms ?? 0),
       resumePoint: {
         fullyPlayed: Boolean(rp.fully_played),
         resumePositionMs: Number(rp.resume_position_ms ?? 0),
       },
-      hasResumePoint,
+      hasResumePoint: typeof rp.fully_played === 'boolean' && typeof rp.resume_position_ms === 'number',
       saved,
       imageUrl: epImages[0]?.url ?? showImages[0]?.url ?? fallbackShow?.imageUrl,
       spotifyUrl: `https://open.spotify.com/episode/${id}`,
@@ -354,11 +353,14 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
   public async getLikedTracks(onProgress?: (loaded: number) => void): Promise<Track[]> {
     const out: Track[] = [];
     let nextPath: string | null = '/me/tracks?limit=50';
+    const pages = new Set<string>();
     while (nextPath && out.length < MAX_LIKED_TRACKS) {
+      if (pages.has(nextPath)) throw new Error('Spotify repeated a page. Refresh and try again.');
+      pages.add(nextPath);
       const page: { items?: { added_at?: string; track?: Record<string, unknown> }[]; next?: string | null } =
         await this.request(nextPath);
       for (const row of page.items ?? []) {
-        if (row.track && (row.track.uri || row.track.id)) out.push(this.mapTrack(row.track, row.added_at));
+        if (row?.track && (row.track.uri || row.track.id)) out.push(this.mapTrack(row.track, row.added_at));
       }
       onProgress?.(out.length);
       nextPath = page.next ?? null;
@@ -405,10 +407,14 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
   public async getPlaylists(onProgress?: (loaded: number) => void): Promise<Playlist[]> {
     const out: Playlist[] = [];
     let nextPath: string | null = '/me/playlists?limit=50';
+    const pages = new Set<string>();
     while (nextPath && out.length < MAX_PLAYLISTS) {
+      if (pages.has(nextPath)) throw new Error('Spotify repeated a page. Refresh and try again.');
+      pages.add(nextPath);
       const page: { items?: Record<string, unknown>[]; next?: string | null } =
         await this.request(nextPath);
       for (const raw of page.items ?? []) {
+        if (!raw?.id) continue;
         const id = String(raw.id ?? '');
         const owner = (raw.owner as Record<string, unknown> | undefined) ?? {};
         const ownerId = String(owner.account_id ?? owner.id ?? '');
@@ -501,17 +507,26 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
   // Validation reads must never change the baseline used to build the preview.
   private async readPlaylistItems(playlistId: string): Promise<PlaylistItem[]> {
     const collected: PlaylistItem[] = [];
+    const pages = new Set<string>();
+    let total: number | undefined;
     let nextPath: string | null = `/playlists/${encodeURIComponent(playlistId)}/items?additional_types=track,episode&limit=50`;
     while (nextPath) {
-      const page: { items?: RawSpotifyPlaylistEntry[]; next?: string | null } =
+      if (pages.has(nextPath)) throw new Error('Spotify repeated a page. Refresh and try again.');
+      pages.add(nextPath);
+      const page: { items?: RawSpotifyPlaylistEntry[]; next?: string | null; total?: number } =
         await this.request(nextPath);
-      const rows = page.items ?? [];
+      if (!Array.isArray(page?.items)) throw new Error('Incomplete playlist response. Refresh before editing.');
+      total ??= page.total;
+      const rows = page.items;
       if (rows.some(row => !(row?.item ?? row?.track)?.uri)) {
         throw new Error('Spotify hid unavailable playlist entries. Editing is disabled to protect the original order.');
       }
       const offset = collected.length;
       collected.push(...this.mapPlaylistEntries(rows).map((item, index) => ({ ...item, uid: 'live_' + item.uri + '_' + (offset + index) })));
       nextPath = page.next ?? null;
+    }
+    if (total !== undefined && total !== collected.length) {
+      throw new Error('Playlist size changed or entries are missing. Refresh before editing.');
     }
     return collected;
   }
@@ -531,7 +546,9 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       }),
     });
     const id = String(created.id ?? '');
+    if (!id) throw new Error('Spotify did not return the new playlist ID. Refresh before creating another copy.');
     this.journal?.created.push(id);
+    this.journal?.orders.push({ id, before: [], after: [] });
     return {
       id,
       uri: String(created.uri ?? `spotify:playlist:${id}`),
@@ -614,7 +631,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     if (order) {
       const moved = order.after.splice(rangeStart, rangeLength);
       order.after.splice(insertBefore > rangeStart ? insertBefore - rangeLength : insertBefore, 0, ...moved);
-      this.journal?.orders.push(order);
+      if (!this.journal?.orders.includes(order)) this.journal?.orders.push(order);
     }
   }
 
@@ -628,14 +645,19 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     });
     if (order) {
       order.after = first;
-      this.journal?.orders.push(order);
+      if (!this.journal?.orders.includes(order)) this.journal?.orders.push(order);
     }
     await this.appendBatches(playlistId, uris.slice(100), undefined, order);
   }
 
   public async clonePlaylist(playlistId: string, newName: string): Promise<Playlist> {
-    const items = await this.getPlaylistItems(playlistId);
-    if (items.some(i => i.isLocal)) throw new Error('Spotify cannot copy local files.');
+    const source = this.cachedSnapshot.playlists.find(pl => pl.id === playlistId);
+    const items = await this.readPlaylistItems(playlistId);
+    if (source && (source.itemsPending || source.items.length !== items.length ||
+      items.some((item, index) => item.uri !== source.items[index]?.uri))) {
+      throw new Error('Playlist changed. Refresh and preview the copy again.');
+    }
+    if (items.some(i => i.isLocal || i.track?.isAvailable === false)) throw new Error('Spotify cannot copy local or unavailable files.');
     const created = await this.createPlaylist({
       name: newName,
       description: 'Cloned in Soundcheck',
@@ -671,13 +693,16 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
   public async getSavedAlbums(onProgress?: (loaded: number) => void): Promise<Album[]> {
     const out: Album[] = [];
     let nextPath: string | null = '/me/albums?limit=50';
+    const pages = new Set<string>();
     while (nextPath && out.length < MAX_SAVED_ALBUMS) {
+      if (pages.has(nextPath)) throw new Error('Spotify repeated a page. Refresh and try again.');
+      pages.add(nextPath);
       const page: {
         items?: { added_at?: string; album?: Record<string, unknown> }[];
         next?: string | null;
       } = await this.request(nextPath);
       for (const r of page.items ?? []) {
-        if (!r.album) continue;
+        if (!r?.album) continue;
         const a = r.album;
         const id = String(a.id ?? '');
         const artists = Array.isArray(a.artists) ? (a.artists as Record<string, unknown>[]) : [];
@@ -689,7 +714,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
           name: String(a.name ?? 'Untitled Album'),
           artistId: String(artists[0]?.id ?? 'unknown'),
           artistName,
-          releaseYear: Number(String(a.release_date ?? '2024').slice(0, 4)) || 2024,
+          releaseYear: Number(String(a.release_date ?? '').slice(0, 4)) || 0,
           totalTracks: Number(a.total_tracks ?? 10),
           saved: true,
           addedAt: r.added_at,
@@ -715,11 +740,15 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
   public async getFollowedArtists(onProgress?: (loaded: number) => void): Promise<Artist[]> {
     const out: Artist[] = [];
     let nextPath: string | null = '/me/following?type=artist&limit=50';
+    const pages = new Set<string>();
     while (nextPath && out.length < MAX_FOLLOWED_ARTISTS) {
+      if (pages.has(nextPath)) throw new Error('Spotify repeated a page. Refresh and try again.');
+      pages.add(nextPath);
       const page: {
         artists?: { items?: Record<string, unknown>[]; next?: string | null };
       } = await this.request(nextPath);
       for (const a of page.artists?.items ?? []) {
+        if (!a) continue;
         out.push(this.mapArtist(a, true));
       }
       onProgress?.(out.length);
@@ -739,13 +768,16 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
   public async getFollowedShows(onProgress?: (loaded: number) => void): Promise<Show[]> {
     const out: Show[] = [];
     let nextPath: string | null = '/me/shows?limit=50';
+    const pages = new Set<string>();
     while (nextPath && out.length < MAX_FOLLOWED_SHOWS) {
+      if (pages.has(nextPath)) throw new Error('Spotify repeated a page. Refresh and try again.');
+      pages.add(nextPath);
       const page: {
         items?: { added_at?: string; show?: Record<string, unknown> }[];
         next?: string | null;
       } = await this.request(nextPath);
       for (const r of page.items ?? []) {
-        if (!r.show) continue;
+        if (!r?.show) continue;
         const s = r.show;
         const id = String(s.id ?? '');
         const images = Array.isArray(s.images) ? (s.images as { url?: string }[]) : [];
@@ -757,7 +789,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
           category: 'Podcast',
           description: String(s.description ?? ''),
           totalEpisodes: Number(s.total_episodes ?? 0),
-          lastReleaseDate: r.added_at ?? new Date().toISOString(),
+          lastReleaseDate: '',
           followed: true,
           avgEpisodeMin: 40,
           imageUrl: images[0]?.url,
@@ -781,13 +813,16 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
   public async getSavedEpisodes(onProgress?: (loaded: number) => void): Promise<Episode[]> {
     const out: Episode[] = [];
     let nextPath: string | null = '/me/episodes?limit=50';
+    const pages = new Set<string>();
     while (nextPath && out.length < MAX_SAVED_EPISODES) {
+      if (pages.has(nextPath)) throw new Error('Spotify repeated a page. Refresh and try again.');
+      pages.add(nextPath);
       const page: {
         items?: { added_at?: string; episode?: Record<string, unknown> }[];
         next?: string | null;
       } = await this.request(nextPath);
       for (const r of page.items ?? []) {
-        if (r.episode) out.push(this.mapEpisode(r.episode, r.added_at));
+        if (r?.episode) out.push(this.mapEpisode(r.episode, r.added_at));
       }
       onProgress?.(out.length);
       nextPath = page.next ?? null;
@@ -831,9 +866,9 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     }>('/me/player/recently-played?limit=50');
     const out: LiveRecentPlay[] = [];
     for (const row of page?.items ?? []) {
-      const entity = row.track ?? row.item;
+      const entity = row?.track ?? row?.item;
       if (!entity) continue;
-      const playedAt = String(row.played_at ?? new Date().toISOString());
+      const playedAt = String(row.played_at ?? '');
       if (String(entity.type ?? 'track') === 'episode') {
         out.push({ playedAt, episode: this.mapEpisode(entity, undefined, undefined, false) });
       } else {
@@ -867,7 +902,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       } catch (err) {
         if (
           err instanceof SpotifyApiError &&
-          (err.code === 'ALLOWLIST_403' || err.code === 'QUOTA_EXCEEDED' || err.code === 'UNAUTHORIZED')
+          (err.code === 'RATE_LIMIT' || err.code === 'QUOTA_EXCEEDED' || err.code === 'UNAUTHORIZED')
         ) {
           throw err;
         }
@@ -882,7 +917,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     const recentlyPlayed = await safeFetch(() => this.getRecentlyPlayed(), []);
 
     onProgress?.({
-      stage: 'Loading top tracks (4 weeks, 6 months, all time)',
+      stage: 'Loading top tracks (4 weeks, 6 months, about a year)',
       completedSteps: 1,
       totalSteps,
       itemsLoaded: recentlyPlayed.length,
@@ -894,7 +929,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     ]);
 
     onProgress?.({
-      stage: 'Loading top artists (4 weeks, 6 months, all time)',
+      stage: 'Loading top artists (4 weeks, 6 months, about a year)',
       completedSteps: 2,
       totalSteps,
       itemsLoaded: recentlyPlayed.length + shortTracks.length + medTracks.length + longTracks.length,

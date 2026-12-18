@@ -4,8 +4,8 @@
 
 ## Choose a source
 
-- **Sign in with Spotify** for saved songs, playlists and podcast progress. Spotify [recently played](https://developer.spotify.com/documentation/web-api/reference/get-recently-played) supplies up to 50 recent music tracks. Track lengths and episode resume positions give estimates. They cannot establish skips, exact podcast play dates or repeat listens. Sign in again to grant playback-position access if needed. Music links open in Spotify.
-- **Import a ZIP or JSON files** from [Spotify privacy settings](https://www.spotify.com/account/privacy/). Extended Streaming History supplies plays. Account data supplies playlist and library files. Select both together to combine them. Each import replaces the browser’s previous archive. An imported track can be used in a playlist without counting as a like. Some durations, genres, release years and episode completion states are estimates.
+- **Sign in with Spotify** for saved songs, playlists and podcast progress. Spotify [recently played](https://developer.spotify.com/documentation/web-api/reference/get-recently-played) supplies up to 50 recent music tracks. The period selector changes Spotify’s track and artist rankings only. Missing rankings stay empty. Track lengths and episode resume positions give estimates. Undated podcast progress stays out of the clock and calendar. Episodes with unknown progress are excluded from automatic cleanup. They cannot establish skips, exact podcast play dates or repeat listens. Sign in again to grant playback-position access if needed. Music links open in Spotify.
+- **Import a ZIP or JSON files** from [Spotify privacy settings](https://www.spotify.com/account/privacy/). Extended Streaming History supplies plays. Account data supplies playlist and library files. Select both together to combine them. Each import replaces the browser’s previous archive. An imported track can be used in a playlist without counting as a like. Episode lists can include past plays. Durations, genres and episode completion states can be estimates. Unknown release dates stay unknown.
 - **Combine both** by importing history while signed in. In this mode previews apply to the live library. Check that the archive belongs to the signed-in account. Stale-like cleanup requires dated likes and history spanning the chosen window. Live checks also require recent history with Spotify track IDs and an overlapping like. Recent Spotify plays protect songs from removal without extending archive coverage. In the guided cleanup review, uncheck any songs you want to keep.
 
 Guided mode explains each page and steps through changes. Power mode shows page shortcuts, tighter layouts and advanced Workbench tools such as regex, bulk import and playlist comparison. The browser remembers your mode and theme. The interface follows your reduced motion setting.
@@ -14,7 +14,7 @@ Guided mode explains each page and steps through changes. Power mode shows page 
 
 Inspect all pages of the preview before applying. Local edits stay in this browser. Action History keeps up to 25 recent records across sources. Undo the newest edit first. Live undo restores playlist order or saves removed items again. Spotify can assign new save dates and playlist entry metadata. Cover uploads have no undo. Reimporting a different archive starts a separate local history.
 
-Duplicate checks keep the first matching entry within one playlist. Identical Spotify IDs and matching recording codes count by default. Similar editions by title and artist are opt-in. Live order changes stop on unreadable entries, local files or a changed sequence. Larger edits require several requests. Refresh and inspect Action History after an interruption.
+Duplicate checks keep the first matching entry within one playlist. Identical Spotify IDs and matching recording codes count by default. Similar editions by title and artist are opt-in. Live order changes stop on unreadable entries, local files or a changed sequence. Soundcheck reads back the resulting order after live playlist edits and undo. Larger edits require several requests. Refresh and inspect Action History after an interruption.
 
 ## Development
 
@@ -31,7 +31,7 @@ VITE_BASE_PATH=/soundcheck/ npm run build
 npm run test:e2e
 ```
 
-In PowerShell set `$env:VITE_BASE_PATH='/soundcheck/'` before building. Browser tests use isolated fixtures and simulated Spotify endpoints. They cover desktop and mobile, both themes, contrast and accessible names, and layout at 320, 375, 390, 430 and 1440 pixels.
+In PowerShell set `$env:VITE_BASE_PATH='/soundcheck/'` before building. Browser tests use isolated fixtures and simulated Spotify endpoints. They cover desktop and mobile, both themes, contrast and accessible names, and layout at 320, 375, 390, 430 and 1440 pixels. The simulated live playlist test checks the saved order after reload and again after undo for moves, sorting, shuffling and deduplication.
 
 ## Private archive check
 

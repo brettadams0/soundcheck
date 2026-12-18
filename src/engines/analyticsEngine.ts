@@ -10,7 +10,7 @@ import type {
   Track,
 } from '../types/domain';
 import { buildLiveMediaArtworkMaps, dateRangeToSpotifyTimeRange } from '../data/liveAnalytics';
-import { deriveObscurityScore, deriveTrackSonic, inferGenresFromMetadata, type SonicVector } from '../utils/musicTaxonomy';
+import { deriveTrackSonic, inferGenresFromMetadata, type SonicVector } from '../utils/musicTaxonomy';
 
 export interface RankedItem {
   id: string;
@@ -81,6 +81,7 @@ export interface ForgottenObsession {
 }
 
 export interface AnalyticsSummary {
+  liveEstimate: boolean;
   anchorDate: string;
   totalMinutes: number;
   totalStreams: number;
@@ -115,7 +116,6 @@ export interface AnalyticsSummary {
   mostSkippedYetLiked: SkippedLikedTrack[];
   discovery: {
     monthlyNewArtists: { month: string; count: number }[];
-    discoveryRatePct: number;
     topGenresList: string[];
     genreEvolution: GenreSeriesPoint[];
     forgottenObsessions: ForgottenObsession[];
@@ -330,8 +330,10 @@ export function computeAnalytics(
   liveData: LiveAnalyticsData | null = null,
   useLiveTopRankings = false,
 ): AnalyticsSummary {
-  const streams = filterStreams(allStreams, dateRange, contentFilter);
-  const anchorIso = allStreams[0]?.ts ?? new Date().toISOString();
+  // Live ranges select Spotify affinity rankings. Recent plays and undated
+  // progress describe the same limited sample for all three ranges.
+  const streams = filterStreams(allStreams, useLiveTopRankings ? 'all' : dateRange, contentFilter);
+  const anchorIso = allStreams[0]?.ts || new Date().toISOString();
   const anchorMs = new Date(anchorIso).getTime();
 
   // Split filtered streams into current half vs prior half for period-over-period rank deltas
@@ -388,6 +390,7 @@ export function computeAnalytics(
     }
     if (ev.skipped) skippedCount++;
     if (ev.shuffle) shuffleCount++;
+    if (!ev.ts) continue;
 
     const d = new Date(ev.ts);
     const hr = d.getUTCHours();
@@ -425,7 +428,7 @@ export function computeAnalytics(
   const musicSharePct = totalMs > 0 ? Math.round((musicMs / totalMs) * 100) : 0;
   const podcastSharePct = totalMs > 0 ? 100 - musicSharePct : 0;
   const skipRatePct = streams.length > 0 ? Math.round((skippedCount / streams.length) * 100) : 0;
-  const completionRatePct = 100 - skipRatePct;
+  const completionRatePct = streams.length ? 100 - skipRatePct : 0;
   const shuffleRatePct = streams.length > 0 ? Math.round((shuffleCount / streams.length) * 100) : 0;
 
   // Chronotype classification
@@ -439,23 +442,26 @@ export function computeAnalytics(
     peakHour: peakSlot.hour,
     summary: 'Steady rotation from morning briefing through evening wind-down.',
   };
-  if (lateNightMin / totalClockMin >= 0.34) {
+  if (!dayMap.size) {
+    chronotype = { label: 'No dated plays', peakHour: 0, summary: 'Import listening history to see when you listen.' };
+  } else if (lateNightMin / totalClockMin >= 0.34) {
     chronotype = {
       label: 'Twilight Tape Archivist',
       peakHour: peakSlot.hour,
-      summary: `${Math.round((lateNightMin / totalClockMin) * 100)}% of your listening happens after 9 PM, peaking around ${peakSlot.hour}:00.`,
+      summary: `${Math.round((lateNightMin / totalClockMin) * 100)}% of your listening happens between 21:00 and 03:00 UTC, peaking around ${peakSlot.hour}:00.`,
     };
   } else if (morningMin / totalClockMin >= 0.32) {
     chronotype = {
       label: 'Early-Bird Commuter',
       peakHour: peakSlot.hour,
-      summary: `Strong morning ritual (${Math.round((morningMin / totalClockMin) * 100)}% before 11 AM), anchored by commute sessions.`,
+      summary: `${Math.round((morningMin / totalClockMin) * 100)}% of dated listening falls between 06:00 and 11:00 UTC.`,
     };
   }
 
   // 52-Week Activity Heatmap (anchored to latest event date)
   const heatmap: HeatmapCell[] = [];
   const totalDays = 52 * 7;
+  const firstWeekday = new Date(anchorMs - (totalDays - 1) * 86_400_000).getUTCDay();
   const rawDayMinutes: number[] = [];
   for (let i = totalDays - 1; i >= 0; i--) {
     const d = new Date(anchorMs - i * 86_400_000);
@@ -473,7 +479,7 @@ export function computeAnalytics(
       minutes === 0 ? 0 : ratio < 0.25 ? 1 : ratio < 0.5 ? 2 : ratio < 0.78 ? 3 : 4;
     heatmap.push({
       date: key,
-      week: Math.floor(i / 7),
+      week: Math.floor((i + firstWeekday) / 7),
       dayOfWeek: d.getUTCDay(),
       minutes,
       streams: entry?.streams ?? 0,
@@ -560,7 +566,7 @@ export function computeAnalytics(
 
   const streamTrackLookup = new Map(streamTopTracks.map((t) => [t.uri, t]));
   const topTracks: RankedItem[] =
-    liveTrackList.length > 0
+    useLiveTopRankings
       ? liveTrackList.slice(0, 25).map((tr) => {
           const matched = streamTrackLookup.get(tr.uri);
           const estStreams = matched?.streams ?? 0;
@@ -583,7 +589,7 @@ export function computeAnalytics(
 
   const streamArtistLookup = new Map(streamTopArtists.map((a) => [a.name.toLowerCase(), a]));
   const topArtists: RankedItem[] =
-    liveArtistList.length > 0
+    useLiveTopRankings
       ? liveArtistList.slice(0, 25).map((art) => {
           const matched = streamArtistLookup.get(art.name.toLowerCase());
           const estStreams = matched?.streams ?? 0;
@@ -682,7 +688,11 @@ export function computeAnalytics(
     }
     quarterGenreMap.set(q, qBucket);
 
-    const releaseYear = tr?.releaseYear ?? d.getUTCFullYear();
+    if (!tr?.releaseYear) {
+      decadeMap.set('Unknown', (decadeMap.get('Unknown') ?? 0) + ev.msPlayed / 60_000);
+      continue;
+    }
+    const releaseYear = tr.releaseYear;
     const decade = `${Math.floor(releaseYear / 10) * 10}s`;
     decadeMap.set(decade, (decadeMap.get(decade) ?? 0) + ev.msPlayed / 60_000);
     weightedYearSum += releaseYear * ev.msPlayed;
@@ -721,7 +731,7 @@ export function computeAnalytics(
 
   // Era timeline & Listening Age
   const totalDecadeMin = Math.max(1, Array.from(decadeMap.values()).reduce((a, b) => a + b, 0));
-  const eraTimeline = ['1970s', '1980s', '1990s', '2000s', '2010s', '2020s'].map((decade) => {
+  const eraTimeline = Array.from(decadeMap.keys()).sort().map((decade) => {
     const minutes = Math.round(decadeMap.get(decade) ?? 0);
     return {
       decade,
@@ -731,7 +741,7 @@ export function computeAnalytics(
   });
   const avgReleaseYear = weightedYearMs > 0 ? weightedYearSum / weightedYearMs : 2018;
   // Classic Listening Age heuristic: people form musical anchor around age 18-20
-  const listeningAge = Math.max(18, Math.min(72, Math.round(2026 - avgReleaseYear + 19)));
+  const listeningAge = weightedYearMs ? Math.round(new Date().getUTCFullYear() - avgReleaseYear + 19) : 0;
 
   // Most Skipped Yet Liked (actionable list)
   const likedUriSet = new Set(library.likedTracks.map((t) => t.uri));
@@ -816,34 +826,23 @@ export function computeAnalytics(
   }
   forgottenObsessions.sort((a, b) => b.peakMinutes - a.peakMinutes);
 
-  // Obscurity Index & 6-Tier Iceberg
-  const artistObscurityRows = topArtists.map((a) => {
-    const info = artistByName.get(a.name.toLowerCase());
-    const obscurity = deriveObscurityScore(info?.genres ?? [], info?.obscurity);
-    return { id: a.id, name: a.name, obscurity, minutes: Math.round(a.minutes) };
-  });
-  const obscurityIndex =
-    artistObscurityRows.length > 0
-      ? Math.round(
-          artistObscurityRows.reduce((acc, a) => acc + a.obscurity, 0) / artistObscurityRows.length,
-        )
-      : 52;
-
-  const tierDefs: { id: string; label: string; range: [number, number]; depthRange: string }[] = [
-    { id: 'sky', label: 'Above the Waterline', range: [0, 24], depthRange: 'Mainstream Icons' },
-    { id: 'surface', label: 'Sunlit Surface', range: [25, 42], depthRange: 'Festival Headliners' },
-    { id: 'shallows', label: 'The Shallows', range: [43, 56], depthRange: 'Cult Staples' },
-    { id: 'twilight', label: 'Twilight Zone', range: [57, 70], depthRange: 'Crate Digger Picks' },
-    { id: 'midnight', label: 'Midnight Shelf', range: [71, 84], depthRange: 'Deep Cuts' },
-    { id: 'abyss', label: 'The Abyss', range: [85, 100], depthRange: 'Obscure Gems' },
-  ];
-  const iceberg: IcebergTier[] = tierDefs.map((t) => ({
-    id: t.id,
-    label: t.label,
-    depthRange: t.depthRange,
-    artists: artistObscurityRows.filter(
-      (a) => a.obscurity >= t.range[0] && a.obscurity <= t.range[1],
-    ),
+  // The legacy taste-code field now measures personal rotation beyond the
+  // five most played artists. Spotify does not supply global popularity here.
+  const topFiveMs = streamTopArtists.slice(0, 5).reduce((sum, a) => sum + a.minutes * 60000, 0);
+  const obscurityIndex = musicMs ? Math.max(0, Math.round(100 * (1 - topFiveMs / musicMs))) : 0;
+  const artistRows = topArtists.map((artist, index) => ({
+    id: artist.id, name: artist.name, obscurity: index + 1, minutes: Math.round(artist.minutes),
+  }));
+  const tierDefs = [
+    ['sky', 'Above the Waterline', 1, 5],
+    ['surface', 'Sunlit Surface', 6, 9],
+    ['shallows', 'The Shallows', 10, 13],
+    ['twilight', 'Twilight Zone', 14, 17],
+    ['midnight', 'Midnight Shelf', 18, 21],
+    ['abyss', 'The Abyss', 22, 25],
+  ] as const;
+  const iceberg: IcebergTier[] = tierDefs.map(([id, label, first, last]) => ({
+    id, label, depthRange: `Ranks ${first}–${last}`, artists: artistRows.slice(first - 1, last),
   }));
 
   // Resilient 6-axis Sonic Radar (ZERO deprecated /audio-features calls)
@@ -883,6 +882,7 @@ export function computeAnalytics(
   const podCount = podcastStreams.length;
   const podTotal = Math.max(1, podCount);
   const isPodCompleted = (s: StreamEvent): boolean => {
+    if (useLiveTopRankings) return s.reasonEnd === 'trackdone';
     if (s.skipped) return false;
     if (s.durationMs !== undefined && s.durationMs > 0) {
       return s.msPlayed >= s.durationMs * 0.85 || (s.reasonEnd === 'trackdone' && s.msPlayed >= s.durationMs * 0.7);
@@ -941,7 +941,7 @@ export function computeAnalytics(
   const observedWeeks = Math.max(1, (newestPodMs - oldestPodMs) / (7 * 86_400_000));
   const spanWeeks = Math.min(maxRangeWeeks, Math.max(1, observedWeeks));
   const weeklyPodcastHours =
-    podcastMinutes > 0
+    !useLiveTopRankings && podcastMinutes > 0
       ? Math.max(0.1, Math.round((podcastMinutes / 60 / spanWeeks) * 10) / 10)
       : 0;
   const weeksToClearBacklog =
@@ -961,6 +961,7 @@ export function computeAnalytics(
     .map(pl => computePlaylistHealth(pl, allStreams, recentPlays));
 
   return {
+    liveEstimate: useLiveTopRankings,
     anchorDate: anchorIso,
     totalMinutes,
     totalStreams: streams.length,
@@ -998,7 +999,6 @@ export function computeAnalytics(
     mostSkippedYetLiked,
     discovery: {
       monthlyNewArtists,
-      discoveryRatePct: Math.min(95, Math.round((uniqueArtists.size / Math.max(1, streams.length / 18)) * 100)),
       topGenresList,
       genreEvolution,
       forgottenObsessions: forgottenObsessions.slice(0, 6),
@@ -1061,7 +1061,7 @@ export function computeEntityStats(
     imageUrl = tr?.imageUrl ?? (tr ? mediaMaps.trackImageByUri.get(tr.uri) : mediaMaps.trackImageByUri.get(ref.id));
     metadataBadges = [
       ...(tr?.genres ?? []),
-      tr ? `${tr.releaseYear}` : '',
+      tr?.releaseYear ? `${tr.releaseYear}` : '',
       tr?.isrc ? `ISRC ${tr.isrc}` : '',
       tr && !tr.isAvailable ? 'Unavailable' : '',
     ].filter(Boolean);
@@ -1084,7 +1084,6 @@ export function computeEntityStats(
     metadataBadges = [
       ...(art?.genres ?? []),
       art?.era ? `${art.era} Era` : '',
-      art ? `Obscurity ${art.obscurityHint}/100` : '',
     ].filter(Boolean);
     matchingEvents = streams.filter(
       (ev) => ev.contentType === 'music' && ev.artistName?.toLowerCase() === title.toLowerCase(),
@@ -1097,9 +1096,9 @@ export function computeEntityStats(
     const matchedTrack = Array.from(mediaMaps.extraTracksByUri.values()).find((t) => t.albumId === ref.id);
     title = alb?.name ?? matchedTrack?.albumName ?? ref.id;
     subtitle = alb
-      ? `${alb.artistName} · ${alb.releaseYear}`
+      ? `${alb.artistName} · ${alb.releaseYear || 'Year unknown'}`
       : matchedTrack
-        ? `${matchedTrack.artistNames[0]} · ${matchedTrack.releaseYear}`
+        ? `${matchedTrack.artistNames[0]} · ${matchedTrack.releaseYear || 'Year unknown'}`
         : 'Album';
     spotifyUrl = alb?.spotifyUrl ?? spotifyUrl;
     imageUrl = alb?.imageUrl ?? matchedTrack?.imageUrl;
@@ -1169,7 +1168,7 @@ export function computeEntityStats(
 
   const totalMs = matchingEvents.reduce((acc, ev) => acc + ev.msPlayed, 0);
   const skips = matchingEvents.filter((ev) => ev.skipped).length;
-  const sorted = [...matchingEvents].sort((a, b) => a.ts.localeCompare(b.ts));
+  const sorted = matchingEvents.filter(event => event.ts).sort((a, b) => a.ts.localeCompare(b.ts));
 
   const monthMap = new Map<string, number>();
   for (const ev of sorted) {

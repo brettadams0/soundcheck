@@ -225,7 +225,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               type="button"
               className="btn btn-sm"
               onClick={() => setHistoryOpen(true)}
-              aria-label="Open action history and undo snapshots"
+              aria-label={`${activeUndoCount} edits · Open action history and undo snapshots`}
               data-testid="history-btn"
             >
               <History size={14} />
@@ -268,7 +268,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
       )}
 
-      <main tabIndex={-1} id="main-content" className="main-content">
+      <main onKeyDown={event => {
+        if (!(event.target instanceof HTMLElement) || event.target.role !== 'tab') return;
+        const tabs = Array.from(event.target.closest('[role="tablist"]')?.querySelectorAll<HTMLElement>('[role="tab"]:not(:disabled)') ?? []);
+        const current = tabs.indexOf(event.target);
+        if (current < 0) return;
+        const next = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: 0, End: tabs.length - 1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        const tab = tabs[(next + tabs.length) % tabs.length]!;
+        tab.focus();
+        tab.click();
+      }} tabIndex={-1} id="main-content" className="main-content">
         {children}
       </main>
 

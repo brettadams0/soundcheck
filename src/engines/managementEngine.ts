@@ -226,7 +226,7 @@ export function recommendPerfectFitMusic(
   // Personal completion affinity per track
   const trackCompletion = new Map<string, { plays: number; completed: number }>();
   for (const ev of streams) {
-    if (ev.contentType !== 'music') continue;
+    if (ev.contentType !== 'music' || ev.id.startsWith('live_rp_')) continue;
     const cur = trackCompletion.get(ev.uri) ?? { plays: 0, completed: 0 };
     cur.plays += 1;
     if (!ev.skipped) cur.completed += 1;
@@ -265,7 +265,7 @@ export function recommendPerfectFitMusic(
       const comp = trackCompletion.get(track.uri);
       if (comp && comp.plays >= 3 && comp.completed / comp.plays >= 0.85) {
         score += 8;
-        reasons.push(`${Math.round((comp.completed / comp.plays) * 100)}% completion rate`);
+        reasons.push(`${Math.round((comp.completed / comp.plays) * 100)}% not skipped`);
       }
 
       return {
@@ -285,7 +285,7 @@ export function recommendPerfectFitPodcasts(
 ): FitRecommendation<Episode>[] {
   const showAffinity = new Map<string, { streams: number; completed: number; avgMin: number }>();
   for (const ev of streams) {
-    if (ev.contentType !== 'podcast' || !ev.showName) continue;
+    if (!ev.ts || ev.contentType !== 'podcast' || !ev.showName) continue;
     const cur = showAffinity.get(ev.showName) ?? { streams: 0, completed: 0, avgMin: 0 };
     cur.streams += 1;
     if (!ev.skipped) cur.completed += 1;
@@ -393,12 +393,13 @@ export function evaluateSmartRules(
 
     switch (cond.field) {
       case 'artist':
-        return textMatch(track.artistNames.join(' '));
+        return track.artistNames.some(textMatch);
       case 'title':
         return textMatch(track.name);
       case 'genre':
-        return textMatch(track.genres.join(' '));
+        return track.genres.some(textMatch);
       case 'releaseYear': {
+        if (!track.releaseYear) return false;
         const n = Number(val);
         if (!val || !Number.isFinite(n)) return false;
         if (cond.operator === 'gt') return track.releaseYear > n;
@@ -406,6 +407,7 @@ export function evaluateSmartRules(
         return track.releaseYear === n;
       }
       case 'durationSec': {
+        if (!track.durationMs) return false;
         const sec = track.durationMs / 1000;
         const n = Number(val);
         if (!val || !Number.isFinite(n)) return false;
@@ -421,6 +423,7 @@ export function evaluateSmartRules(
         return stats.plays === n;
       }
       case 'skipRate': {
+        if (!stats.plays) return false;
         const n = Number(val);
         if (!val || !Number.isFinite(n)) return false;
         if (cond.operator === 'gt') return skipRatePct > n;
@@ -473,7 +476,7 @@ export function splitPlaylistBuckets(
     if (mode === 'contentType') {
       key = item.itemType === 'episode' ? 'Podcast Episodes' : 'Music Tracks';
     } else if (mode === 'decade') {
-      key = item.track ? `${Math.floor(item.track.releaseYear / 10) * 10}s` : 'Podcasts';
+      key = item.track && !item.track.releaseYear ? 'Unknown decade' : item.track ? `${Math.floor(item.track.releaseYear / 10) * 10}s` : 'Podcasts';
     } else {
       key = item.track?.genres[0]
         ? item.track.genres[0].replace(/\b\w/g, (c) => c.toUpperCase())
@@ -481,7 +484,7 @@ export function splitPlaylistBuckets(
           ? 'Podcasts'
           : 'Unclassified';
     }
-    buckets[key] = [...(buckets[key] ?? []), item];
+    (buckets[key] ??= []).push(item);
   }
   return buckets;
 }
@@ -568,7 +571,7 @@ export function buildSonicBridge(
       if (used.has(cand.uri)) return;
       const cv = deriveTrackSonic({ genres: cand.genres, releaseYear: cand.releaseYear, durationMs: cand.durationMs });
       const sonicDist = cv.reduce((acc, v, k) => acc + Math.abs(v - targetVec[k]!), 0) / 5;
-      const yearDist = Math.abs(cand.releaseYear - targetYear) * 0.4;
+      const yearDist = cand.releaseYear && startTrack.releaseYear && endTrack.releaseYear ? Math.abs(cand.releaseYear - targetYear) * 0.4 : 0;
       const totalDist = sonicDist + yearDist;
       if (totalDist < bestScore) {
         bestScore = totalDist;
@@ -581,7 +584,7 @@ export function buildSonicBridge(
       used.add(picked.uri);
       path.push({
         track: picked,
-        stepNote: `Bridge ${i}/${middleSteps} · ${picked.genres[0] ?? 'transition'} (${picked.releaseYear})`,
+        stepNote: `Bridge ${i}/${middleSteps} · ${picked.genres[0] ?? 'transition'} (${picked.releaseYear || 'year unknown'})`,
       });
     }
   }
@@ -599,6 +602,7 @@ export interface CategorizedEpisodes {
   staleOver6Mo: Episode[];
   inProgress: Episode[];
   unplayed: Episode[];
+  unknown: Episode[];
 }
 
 export function categorizeSavedEpisodes(
@@ -613,9 +617,14 @@ export function categorizeSavedEpisodes(
   const staleOver6Mo: Episode[] = [];
   const inProgress: Episode[] = [];
   const unplayed: Episode[] = [];
+  const unknown: Episode[] = [];
 
   for (const ep of episodes) {
     const ratio = ep.durationMs > 0 ? ep.resumePoint.resumePositionMs / ep.durationMs : 0;
+    if (ep.hasResumePoint === false) {
+      unknown.push(ep);
+      continue;
+    }
     const ageMs = anchorMs - new Date(ep.releaseDate).getTime();
     if (ageMs > sixMonthsMs && !ep.resumePoint.fullyPlayed) staleOver6Mo.push(ep);
 
@@ -630,7 +639,7 @@ export function categorizeSavedEpisodes(
     }
   }
 
-  return { finished, abandoned, staleOver6Mo, inProgress, unplayed };
+  return { finished, abandoned, staleOver6Mo, inProgress, unplayed, unknown };
 }
 
 export function groupBacklogByShow(episodes: Episode[], shows: Show[]): {
@@ -666,11 +675,11 @@ export function auditDormantShows(
   streams: StreamEvent[],
   inactiveDays = 180,
   anchorIso = new Date().toISOString(),
-): { show: Show; daysSinceRelease: number; daysSinceListen: number | null; isDormant: boolean }[] {
+): { show: Show; daysSinceRelease: number | null; daysSinceListen: number | null; isDormant: boolean }[] {
   const anchorMs = new Date(anchorIso).getTime();
   const lastListenByShow = new Map<string, number>();
   for (const ev of streams) {
-    if (ev.contentType !== 'podcast' || !ev.showName) continue;
+    if (!ev.ts || ev.contentType !== 'podcast' || !ev.showName) continue;
     const ms = new Date(ev.ts).getTime();
     const key = ev.showName.toLowerCase();
     if (!lastListenByShow.has(key) || ms > lastListenByShow.get(key)!) {
@@ -680,17 +689,17 @@ export function auditDormantShows(
 
   return shows
     .map((show) => {
-      const daysSinceRelease = Math.max(
+      const daysSinceRelease = !Number.isFinite(Date.parse(show.lastReleaseDate)) ? null : Math.max(
         0,
         Math.round((anchorMs - new Date(show.lastReleaseDate).getTime()) / 86_400_000),
       );
       const lastMs = lastListenByShow.get(show.name.toLowerCase());
       const daysSinceListen = lastMs ? Math.max(0, Math.round((anchorMs - lastMs) / 86_400_000)) : null;
       const isDormant =
-        daysSinceRelease >= inactiveDays || (daysSinceListen !== null && daysSinceListen >= inactiveDays);
+        daysSinceRelease !== null && daysSinceRelease >= inactiveDays && (daysSinceListen === null || daysSinceListen >= inactiveDays);
       return { show, daysSinceRelease, daysSinceListen, isDormant };
     })
-    .sort((a, b) => b.daysSinceRelease - a.daysSinceRelease);
+    .sort((a, b) => (b.daysSinceRelease ?? -1) - (a.daysSinceRelease ?? -1));
 }
 
 export interface CommuteItem {
@@ -728,7 +737,7 @@ export function packCommuteQueue(params: {
     .filter(e => e.remainingMs > 0);
 
   const trackPool = params.tracks
-    .filter((t) => t.isAvailable && !t.isLocal)
+    .filter((t) => t.isAvailable && !t.isLocal && t.durationMs > 0)
     .map((t) => ({
       uri: t.uri,
       title: t.name,
@@ -812,10 +821,19 @@ export function exportPlaylistAsMarkdown(playlist: Playlist): string {
 export function parseReimportUris(text: string): string[] {
   const trimmed = text.trim();
   if (!trimmed) return [];
-  // Support JSON export, CSV export, or raw spotify:track / spotify:episode URI lines
-  const uriMatches = trimmed.match(/spotify:(?:track|episode):[A-Za-z0-9_]+/g);
-  if (uriMatches && uriMatches.length > 0) {
-    return Array.from(new Set(uriMatches));
+  // A Soundcheck JSON item repeats its URI inside the track/episode object.
+  // Keep one URI per row, including intentional repeats in different rows.
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const data = JSON.parse(trimmed);
+      const rows = Array.isArray(data) ? data : data.items;
+      if (!Array.isArray(rows)) return [];
+      return rows.map(row => typeof row === 'string' ? row : row?.uri ?? row?.track?.uri ?? row?.episode?.uri)
+        .filter(uri => typeof uri === 'string' && /^spotify:(track|episode):[A-Za-z0-9_]+$/.test(uri));
+    } catch {
+      return [];
+    }
   }
-  return [];
+  return Array.from(trimmed.matchAll(/(?:spotify:(track|episode):|https:\/\/open\.spotify\.com\/(track|episode)\/)([A-Za-z0-9_]+)/g),
+    m => `spotify:${m[1] ?? m[2]}:${m[3]}`);
 }
