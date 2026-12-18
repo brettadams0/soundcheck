@@ -223,9 +223,9 @@ describe('December 2026 Spotify Web API Personal Tier Compliance', () => {
       savedAlbums: [],
     };
     const streams = buildLiveAnalyticsStreams(liveData, emptyLib);
-    expect(streams.length).toBeGreaterThan(2);
+    expect(streams).toHaveLength(1);
     expect(streams.some((s) => s.trackName === 'May Ninth')).toBe(true);
-    expect(streams.some((s) => s.trackName === 'Midnight Groove')).toBe(true);
+    expect(streams.some((s) => s.trackName === 'Midnight Groove')).toBe(false);
 
     const summary = computeAnalytics(streams, emptyLib, '30d', 'all', liveData, true);
     expect(summary.topTracks[0]?.name).toBe('Midnight Groove');

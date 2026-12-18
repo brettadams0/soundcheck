@@ -23,23 +23,37 @@ export interface StaleTrackCandidate {
   playsTotal: number;
 }
 
+export function musicCoverage(streams: StreamEvent[]) {
+  let earliest = Infinity;
+  let latest = -Infinity;
+  for (const event of streams) {
+    if (event.contentType !== 'music' || !event.uri || event.msPlayed <= 0) continue;
+    const time = Date.parse(event.ts);
+    if (!Number.isFinite(time)) continue;
+    earliest = Math.min(earliest, time);
+    latest = Math.max(latest, time);
+  }
+  return { latest, months: Math.max(0, (latest - earliest) / (30.4 * 86_400_000)) };
+}
+
 export function findStaleLikedTracks(
   likedTracks: Track[],
   streams: StreamEvent[],
   inactiveMonths = 12,
   addedOlderThanMonths = 6,
 ): StaleTrackCandidate[] {
-  const anchorMs = streams[0] ? new Date(streams[0].ts).getTime() : Date.now();
+  const { latest: anchorMs, months } = musicCoverage(streams);
+  if (months < inactiveMonths || !Number.isFinite(anchorMs)) return [];
   const inactiveCutoff = anchorMs - inactiveMonths * 30.4 * 86_400_000;
   const addedCutoff = anchorMs - addedOlderThanMonths * 30.4 * 86_400_000;
 
   const lastPlayed = new Map<string, string>();
   const playCounts = new Map<string, number>();
   for (const ev of streams) {
-    if (ev.contentType !== 'music') continue;
+    if (ev.contentType !== 'music' || !Number.isFinite(Date.parse(ev.ts)) || ev.msPlayed <= 0) continue;
     playCounts.set(ev.uri, (playCounts.get(ev.uri) ?? 0) + 1);
     const existing = lastPlayed.get(ev.uri);
-    if (!existing || ev.ts > existing) lastPlayed.set(ev.uri, ev.ts);
+    if (!existing || Date.parse(ev.ts) > Date.parse(existing)) lastPlayed.set(ev.uri, ev.ts);
   }
 
   return likedTracks
@@ -48,7 +62,7 @@ export function findStaleLikedTracks(
       const lp = lastPlayed.get(track.uri) ?? null;
       const lpMs = lp ? new Date(lp).getTime() : 0;
       const daysSinceAdded = Math.max(0, Math.round((anchorMs - addedMs) / 86_400_000));
-      if (addedMs > addedCutoff) return null;
+      if (!Number.isFinite(addedMs) || track.isAvailable === false || track.isLocal || !track.uri || track.uri.startsWith('spotify:local:') || addedMs > addedCutoff) return null;
       if (lpMs >= inactiveCutoff) return null;
       return {
         track,
@@ -78,75 +92,23 @@ export interface DuplicateMatch {
 export function normalizeFuzzyKey(title: string, artist: string): string {
   const cleanTitle = title
     .toLowerCase()
-    .replace(/\(([^)]*(remaster|deluxe|edit|live|version|bonus|anniversary|mono|stereo)[^)]*)\)/gi, '')
-    .replace(/-\s*(remaster|radio edit|single version|deluxe).*$/i, '')
+    .replace(/\(([^)]*(remaster|deluxe|anniversary)[^)]*)\)/gi, '')
+    .replace(/-\s*(?:\d{4}\s+)?(remaster|deluxe).*$/i, '')
     .replace(/feat\.?.*$/i, '')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
   const cleanArtist = artist
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
   return `${cleanArtist}::${cleanTitle}`;
 }
 
 export function detectTrackDuplicates(tracks: Track[]): DuplicateMatch[] {
-  const seenUri = new Map<string, number>();
-  const seenIsrc = new Map<string, number>();
-  const seenFuzzy = new Map<string, number>();
-  const matches: DuplicateMatch[] = [];
-
-  tracks.forEach((tr, idx) => {
-    const artist = tr.artistNames[0] ?? 'Unknown';
-    if (seenUri.has(tr.uri)) {
-      matches.push({
-        layer: 'exact',
-        keepIndex: seenUri.get(tr.uri)!,
-        removeIndex: idx,
-        keepUri: tr.uri,
-        removeUri: tr.uri,
-        title: tr.name,
-        artist,
-        reason: 'Exact same Spotify URI',
-      });
-      return;
-    }
-    if (tr.isrc && seenIsrc.has(tr.isrc)) {
-      const keepIdx = seenIsrc.get(tr.isrc)!;
-      matches.push({
-        layer: 'isrc',
-        keepIndex: keepIdx,
-        removeIndex: idx,
-        keepUri: tracks[keepIdx]!.uri,
-        removeUri: tr.uri,
-        title: tr.name,
-        artist,
-        reason: `Identical recording ISRC (${tr.isrc}) on "${tr.albumName}"`,
-      });
-      return;
-    }
-    const fKey = normalizeFuzzyKey(tr.name, artist);
-    if (seenFuzzy.has(fKey)) {
-      const keepIdx = seenFuzzy.get(fKey)!;
-      matches.push({
-        layer: 'fuzzy',
-        keepIndex: keepIdx,
-        removeIndex: idx,
-        keepUri: tracks[keepIdx]!.uri,
-        removeUri: tr.uri,
-        title: tr.name,
-        artist,
-        reason: `Fuzzy title+artist match with "${tracks[keepIdx]!.name}"`,
-      });
-      return;
-    }
-
-    seenUri.set(tr.uri, idx);
-    if (tr.isrc) seenIsrc.set(tr.isrc, idx);
-    seenFuzzy.set(fKey, idx);
-  });
-
-  return matches;
+  // A like is keyed by URI. Removing a repeated URI would also remove the kept copy.
+  return detectPlaylistDuplicates(tracks.map((track, index) => ({
+    track, uri: track.uri, uid: String(index), addedAt: track.addedAt ?? '', itemType: 'track',
+  }))).filter(match => match.layer !== 'exact');
 }
 
 export function detectPlaylistDuplicates(items: PlaylistItem[]): DuplicateMatch[] {
@@ -156,7 +118,9 @@ export function detectPlaylistDuplicates(items: PlaylistItem[]): DuplicateMatch[
   const matches: DuplicateMatch[] = [];
 
   items.forEach((item, idx) => {
+    if (item.isLocal || item.track?.isLocal || !item.uri || item.uri.startsWith('spotify:local:')) return;
     const tr = item.track;
+    const isrc = tr?.isrc?.trim().toUpperCase();
     const ep = item.episode;
     const title = tr?.name ?? ep?.name ?? item.uri;
     const artist = tr?.artistNames[0] ?? ep?.showName ?? 'Unknown';
@@ -174,8 +138,10 @@ export function detectPlaylistDuplicates(items: PlaylistItem[]): DuplicateMatch[
       });
       return;
     }
-    if (tr?.isrc && seenIsrc.has(tr.isrc)) {
-      const keepIdx = seenIsrc.get(tr.isrc)!;
+    // Even if a possible edition is excluded, further repeats of its URI are exact matches.
+    seenUri.set(item.uri, idx);
+    if (isrc && seenIsrc.has(isrc)) {
+      const keepIdx = seenIsrc.get(isrc)!;
       matches.push({
         layer: 'isrc',
         keepIndex: keepIdx,
@@ -184,13 +150,14 @@ export function detectPlaylistDuplicates(items: PlaylistItem[]): DuplicateMatch[
         removeUri: item.uri,
         title,
         artist,
-        reason: `Same ISRC (${tr.isrc}) across different album release`,
+        reason: `Same ISRC (${isrc}) across different album release`,
       });
       return;
     }
-    if (tr) {
+    if (isrc) seenIsrc.set(isrc, idx);
+    if (tr && tr.name && artist !== 'Unknown' && artist !== 'Unknown Artist') {
       const fKey = normalizeFuzzyKey(tr.name, artist);
-      if (seenFuzzy.has(fKey)) {
+      if (!fKey.startsWith('::') && !fKey.endsWith('::') && seenFuzzy.has(fKey)) {
         const keepIdx = seenFuzzy.get(fKey)!;
         matches.push({
           layer: 'fuzzy',
@@ -207,8 +174,6 @@ export function detectPlaylistDuplicates(items: PlaylistItem[]): DuplicateMatch[
       seenFuzzy.set(fKey, idx);
     }
 
-    seenUri.set(item.uri, idx);
-    if (tr?.isrc) seenIsrc.set(tr.isrc, idx);
   });
 
   return matches;
@@ -221,6 +186,12 @@ export interface FitRecommendation<T> {
   item: T;
   fitScore: number; // 0-100
   reasons: string[];
+}
+
+// History-only archives contain tracks but no liked-song list. Use that
+// catalog for building local playlists, never for removals.
+export function playlistSource(library: LibrarySnapshot): Track[] {
+  return library.likedTracks.length ? library.likedTracks : library.catalogTracks ?? library.likedTracks;
 }
 
 export function recommendPerfectFitMusic(
@@ -257,8 +228,8 @@ export function recommendPerfectFitMusic(
     trackCompletion.set(ev.uri, cur);
   }
 
-  return library.likedTracks
-    .filter((t) => !existingUris.has(t.uri) && t.isAvailable && !t.id.includes('dup'))
+  return playlistSource(library)
+    .filter((t) => !existingUris.has(t.uri) && t.isAvailable && !t.isLocal)
     .map((track) => {
       const reasons: string[] = [];
       let score = 25;
@@ -337,7 +308,7 @@ export function recommendPerfectFitPodcasts(
         score += 12;
         reasons.push(`Already ${Math.round((ep.resumePoint.resumePositionMs / ep.durationMs) * 100)}% in`);
       }
-      const ageDays = Math.round((new Date('2026-12-15T18:00:00Z').getTime() - new Date(ep.releaseDate).getTime()) / 86_400_000);
+      const ageDays = Math.round((Date.now() - new Date(ep.releaseDate).getTime()) / 86_400_000);
       if (ageDays <= 14) {
         score += 10;
         reasons.push('Fresh release');
@@ -424,7 +395,7 @@ export function evaluateSmartRules(
         return textMatch(track.genres.join(' '));
       case 'releaseYear': {
         const n = Number(val);
-        if (Number.isNaN(n)) return true;
+        if (!val || !Number.isFinite(n)) return false;
         if (cond.operator === 'gt') return track.releaseYear > n;
         if (cond.operator === 'lt') return track.releaseYear < n;
         return track.releaseYear === n;
@@ -432,21 +403,21 @@ export function evaluateSmartRules(
       case 'durationSec': {
         const sec = track.durationMs / 1000;
         const n = Number(val);
-        if (Number.isNaN(n)) return true;
+        if (!val || !Number.isFinite(n)) return false;
         if (cond.operator === 'gt') return sec > n;
         if (cond.operator === 'lt') return sec < n;
         return Math.round(sec) === n;
       }
       case 'plays': {
         const n = Number(val);
-        if (Number.isNaN(n)) return true;
+        if (!val || !Number.isFinite(n)) return false;
         if (cond.operator === 'gt') return stats.plays > n;
         if (cond.operator === 'lt') return stats.plays < n;
         return stats.plays === n;
       }
       case 'skipRate': {
         const n = Number(val);
-        if (Number.isNaN(n)) return true;
+        if (!val || !Number.isFinite(n)) return false;
         if (cond.operator === 'gt') return skipRatePct > n;
         if (cond.operator === 'lt') return skipRatePct < n;
         return skipRatePct === n;
@@ -575,7 +546,7 @@ export function buildSonicBridge(
   });
 
   const used = new Set<string>([startTrack.uri, endTrack.uri]);
-  const pool = catalog.filter((t) => !used.has(t.uri) && t.isAvailable && !t.id.includes('dup'));
+  const pool = catalog.filter((t) => !used.has(t.uri) && t.isAvailable && !t.isLocal);
   const path: { track: Track; stepNote: string }[] = [
     { track: startTrack, stepNote: `Start · ${startTrack.genres[0] ?? 'origin'}` },
   ];
@@ -627,7 +598,7 @@ export interface CategorizedEpisodes {
 
 export function categorizeSavedEpisodes(
   episodes: Episode[],
-  anchorIso = '2026-12-15T18:00:00Z',
+  anchorIso = new Date().toISOString(),
 ): CategorizedEpisodes {
   const anchorMs = new Date(anchorIso).getTime();
   const sixMonthsMs = 183 * 86_400_000;
@@ -689,7 +660,7 @@ export function auditDormantShows(
   shows: Show[],
   streams: StreamEvent[],
   inactiveDays = 180,
-  anchorIso = '2026-12-15T18:00:00Z',
+  anchorIso = new Date().toISOString(),
 ): { show: Show; daysSinceRelease: number; daysSinceListen: number | null; isDormant: boolean }[] {
   const anchorMs = new Date(anchorIso).getTime();
   const lastListenByShow = new Map<string, number>();
@@ -747,12 +718,12 @@ export function packCommuteQueue(params: {
       title: e.name,
       subtitle: e.showName,
       type: 'episode' as const,
-      remainingMs: Math.max(60_000, e.durationMs - e.resumePoint.resumePositionMs),
+      remainingMs: Math.max(0, e.durationMs - e.resumePoint.resumePositionMs),
     }))
-    .sort((a, b) => a.remainingMs - b.remainingMs);
+    .filter(e => e.remainingMs > 0);
 
   const trackPool = params.tracks
-    .filter((t) => t.isAvailable && !t.id.includes('dup'))
+    .filter((t) => t.isAvailable && !t.isLocal)
     .map((t) => ({
       uri: t.uri,
       title: t.name,

@@ -115,7 +115,7 @@
 .btn-primary {
   background: var(--accent-music);
   border-color: var(--accent-music);
-  color: #FFFFFF;
+  color: var(--ink-inverse);
   font-weight: 600;
 }
 
@@ -127,7 +127,7 @@
 .btn-spotify {
   background: var(--status-ok);
   border-color: var(--status-ok);
-  color: #FFFFFF;
+  color: var(--ink-inverse);
   font-weight: 600;
 }
 
@@ -142,7 +142,7 @@
 .btn-podcast {
   background: var(--accent-podcast);
   border-color: var(--accent-podcast);
-  color: #FFFFFF;
+  color: var(--ink-inverse);
   font-weight: 600;
 }
 
@@ -170,7 +170,7 @@
 .btn-danger {
   background: var(--status-danger);
   border-color: var(--status-danger);
-  color: #FFFFFF;
+  color: var(--ink-inverse);
   font-weight: 600;
 }
 
@@ -648,43 +648,6 @@
   }
 }
 
-/* Audition Deck */
-.audition-bar {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 65;
-  height: var(--audition-h);
-  background: var(--bg-surface);
-  border-top: 1px solid var(--border-strong);
-}
-
-.audition-bar-inner {
-  max-width: var(--max-width);
-  height: 100%;
-  margin: 0 auto;
-  padding: 0 var(--space-5);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-
-.audition-embed-popover {
-  position: fixed;
-  right: var(--space-5);
-  bottom: calc(var(--audition-h) + 12px);
-  width: min(380px, calc(100% - 24px));
-  z-index: 68;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-elevated);
-  padding: var(--space-4);
-  animation: slideUp var(--dur-base) var(--ease-out);
-}
-
 /* Responsive Top Charts & Workbench Item Rows */
 .rank-delta-col {
   width: 34px;
@@ -698,30 +661,7 @@
   flex-shrink: 0;
 }
 
-@media (max-width: 920px) {
-  .audition-bar {
-    bottom: 58px;
-  }
-  .audition-bar-inner {
-    padding: 0 var(--space-3);
-    gap: var(--space-2);
-  }
-  .audition-embed-popover {
-    right: var(--space-3);
-    bottom: calc(58px + var(--audition-h) + 10px);
-  }
-  .audition-btn-label {
-    display: none;
-  }
-  .audition-spotify-link {
-    display: none;
-  }
-}
-
 @media (max-width: 600px) {
-  .audition-transport .font-mono {
-    display: none;
-  }
   .rank-row {
     gap: var(--space-2);
     padding: 10px 6px;
@@ -762,9 +702,7 @@
     gap: 6px;
     flex-shrink: 0;
   }
-  .history-skip-badge {
-    display: none;
-  }
+
   .wizard-step-pill {
     padding: 6px 8px;
     font-size: 0.7rem;

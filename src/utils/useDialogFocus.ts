@@ -20,7 +20,23 @@ export function useDialogFocus(
       }
     });
 
+    const trap = (event: KeyboardEvent) => {
+      const panel = panelRef.current;
+      if (!panel || event.key !== 'Tab' || event.defaultPrevented) return;
+      const controls = Array.from(panel.querySelectorAll<HTMLElement>(
+        'button, a[href], input, select, textarea, summary, [tabindex]',
+      )).filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length);
+      const first = controls[0] ?? panel;
+      const last = controls.at(-1) ?? panel;
+      const focused = document.activeElement;
+      if (!panel.contains(focused) || focused === panel || focused === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    };
+    document.addEventListener('keydown', trap);
     return () => {
+      document.removeEventListener('keydown', trap);
       window.cancelAnimationFrame(frame);
       if (previouslyFocused && previouslyFocused.isConnected) {
         previouslyFocused.focus({ preventScroll: true });

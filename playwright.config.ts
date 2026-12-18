@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 4173;
+const PORT = Number(process.env.PW_PORT || 4173);
 const BASE_PATH = process.env.VITE_BASE_PATH || '/soundcheck/';
 const normalizedBase = BASE_PATH.endsWith('/') ? BASE_PATH : `${BASE_PATH}/`;
 
@@ -28,7 +28,7 @@ export default defineConfig({
       name: 'mobile-chromium',
       use: {
         ...devices['Desktop Chrome'],
-        viewport: { width: 375, height: 812 },
+        viewport: { width: 390, height: 812 },
         isMobile: true,
         hasTouch: true,
       },

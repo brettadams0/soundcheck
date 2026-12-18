@@ -9,9 +9,8 @@ import type {
   StreamEvent,
   Track,
 } from '../types/domain';
-import { hashString } from '../utils/prng';
 
-const DAY_MS = 86_400_000;
+
 
 export function dateRangeToSpotifyTimeRange(range: DateRangeKey): LiveTopRange {
   if (range === '30d') return 'short_term';
@@ -139,64 +138,7 @@ export function buildLiveAnalyticsStreams(
     });
   }
 
-  // Extract the user's real hour distribution from recently played so synthesized top-track
-  // points preserve their genuine diurnal listening pattern instead of inventing random hours.
-  const recentHours = liveData.recentlyPlayed
-    .map((rp) => new Date(rp.playedAt).getUTCHours())
-    .filter((h) => !Number.isNaN(h));
-  const fallbackHours = [8, 9, 13, 17, 20, 21, 22];
-  const hourPool = recentHours.length > 0 ? recentHours : fallbackHours;
-
-  // 2. Map Spotify Top Tracks across short_term (4 weeks), medium_term (6 months), and long_term (all time)
-  const rangeWindows: {
-    range: LiveTopRange;
-    minDayOffset: number;
-    maxDayOffset: number;
-    maxWeight: number;
-  }[] = [
-    { range: 'short_term', minDayOffset: 1, maxDayOffset: 27, maxWeight: 7 },
-    { range: 'medium_term', minDayOffset: 34, maxDayOffset: 175, maxWeight: 6 },
-    { range: 'long_term', minDayOffset: 190, maxDayOffset: 520, maxWeight: 5 },
-  ];
-
-  for (const cfg of rangeWindows) {
-    const tracks = liveData.topTracks[cfg.range] ?? [];
-    const total = Math.max(1, tracks.length);
-    for (let rank = 0; rank < tracks.length; rank++) {
-      const tr = tracks[rank]!;
-      // Higher-ranked Spotify top tracks get proportionally higher play counts in their window
-      const weight = Math.max(1, Math.round(cfg.maxWeight - (rank / total) * (cfg.maxWeight - 1)));
-      const seed = hashString(`${cfg.range}:${tr.uri}`);
-      const spanDays = Math.max(1, cfg.maxDayOffset - cfg.minDayOffset);
-
-      for (let rep = 0; rep < weight; rep++) {
-        const dayOffset = cfg.minDayOffset + ((seed + rep * 11 + rank * 3) % spanDays);
-        const hour = hourPool[(seed + rep) % hourPool.length]!;
-        const minute = (seed + rep * 17) % 60;
-        const d = new Date(nowMs - dayOffset * DAY_MS);
-        d.setUTCHours(hour, minute, 0, 0);
-
-        events.push({
-          id: `live_top_${cfg.range}_${rank}_${rep}_${tr.id}`,
-          ts: d.toISOString(),
-          msPlayed: Math.max(30_000, tr.durationMs || 210_000),
-          contentType: 'music',
-          uri: tr.uri,
-          trackName: tr.name,
-          artistName: tr.artistNames[0] ?? 'Unknown Artist',
-          albumName: tr.albumName,
-          platform: 'Other',
-          reasonStart: 'playbtn',
-          reasonEnd: 'trackdone',
-          shuffle: false,
-          skipped: false,
-          durationMs: tr.durationMs,
-        });
-      }
-    }
-  }
-
-  // 3. Real podcast episodes with resume_point progress across saved episodes, followed shows, and playlists
+  // Rankings are separate from play history. Count episode progress once.
   const candidateEpisodes = new Map<string, Episode>();
   const registerEpisode = (ep: Episode) => {
     if (seenRecentEpisodeUris.has(ep.uri)) return;
@@ -237,7 +179,7 @@ export function buildLiveAnalyticsStreams(
     const tsSource = ep.addedAt || ep.releaseDate;
     const parsedMs = tsSource ? new Date(tsSource).getTime() : NaN;
     const ts = Number.isNaN(parsedMs)
-      ? new Date(nowMs - (epIdx + 1) * 3 * DAY_MS).toISOString()
+      ? new Date(nowMs).toISOString()
       : new Date(Math.min(nowMs, parsedMs)).toISOString();
 
     events.push({
@@ -256,30 +198,6 @@ export function buildLiveAnalyticsStreams(
       durationMs: ep.durationMs,
     });
     epIdx++;
-  }
-
-  // Fallback if a brand-new Spotify account has empty top/recent lists but does have liked tracks
-  if (events.length === 0 && library.likedTracks.length > 0) {
-    for (let idx = 0; idx < Math.min(40, library.likedTracks.length); idx++) {
-      const tr = library.likedTracks[idx]!;
-      const ts = tr.addedAt || new Date(nowMs - (idx + 1) * DAY_MS).toISOString();
-      events.push({
-        id: `live_like_${idx}_${tr.id}`,
-        ts,
-        msPlayed: Math.max(30_000, tr.durationMs || 210_000),
-        contentType: 'music',
-        uri: tr.uri,
-        trackName: tr.name,
-        artistName: tr.artistNames[0] ?? 'Unknown Artist',
-        albumName: tr.albumName,
-        platform: 'Other',
-        reasonStart: 'playbtn',
-        reasonEnd: 'trackdone',
-        shuffle: false,
-        skipped: false,
-        durationMs: tr.durationMs,
-      });
-    }
   }
 
   // Sort descending by timestamp (matching exportParser & demoSeed invariant)
@@ -329,6 +247,7 @@ export function buildLiveMediaArtworkMaps(
   };
 
   for (const t of library.likedTracks) registerTrack(t);
+  for (const t of library.catalogTracks ?? []) registerTrack(t);
   for (const pl of library.playlists) {
     for (const item of pl.items) {
       if (item.track) registerTrack(item.track);

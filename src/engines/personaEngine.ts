@@ -1,3 +1,4 @@
+import { formatMinutesHuman } from '../utils/format';
 import type { TasteCodePayload, UserProfile } from '../types/domain';
 import type { AnalyticsSummary } from './analyticsEngine';
 
@@ -38,24 +39,24 @@ export function buildAudioPersona(
   const dnaTraits = [
     analytics.chronotype.label,
     `${analytics.musicSharePct}% Music / ${analytics.podcastSharePct}% Podcasts`,
-    `Obscurity ${analytics.obscurityIndex}/100`,
-    `Listening Age ${analytics.listeningAge}`,
+    `Deep cuts ${analytics.obscurityIndex}/100`,
+    `Estimated listening age ${analytics.listeningAge}`,
     `${analytics.completionRatePct}% Completion`,
   ];
 
   const receipts = [
     {
-      label: 'Anchor Artist',
+      label: 'Top artist',
       value: topArtist,
-      note: `${Math.round(analytics.topArtists[0]?.minutes ?? 0)} mins logged (${analytics.topArtists[0]?.streams ?? 0} spins).`,
+      note: `${formatMinutesHuman(analytics.topArtists[0]?.minutes ?? 0)} across ${analytics.topArtists[0]?.streams ?? 0} plays`,
     },
     {
-      label: 'Top Podcast Companion',
+      label: 'Top podcast',
       value: topShow,
-      note: `${Math.round(analytics.topShows[0]?.minutes ?? 0)} mins across ${analytics.topShows[0]?.streams ?? 0} listens.`,
+      note: `${formatMinutesHuman(analytics.topShows[0]?.minutes ?? 0)} across ${analytics.topShows[0]?.streams ?? 0} plays`,
     },
     {
-      label: 'Chronotype Peak',
+      label: 'Busiest hour',
       value: `${String(analytics.chronotype.peakHour).padStart(2, '0')}:00 UTC`,
       note: analytics.chronotype.summary,
     },
@@ -65,14 +66,14 @@ export function buildAudioPersona(
       note: `Current streak: ${analytics.streaks.currentDays} days; binge peak was ${analytics.streaks.bingeDay.minutes}m on ${analytics.streaks.bingeDay.date}.`,
     },
     {
-      label: 'Dominant Texture',
+      label: 'Top genre',
       value: topGenre,
       note: `Warmth ${analytics.sonicRadar.warmth}/100 · Depth ${analytics.sonicRadar.depth}/100 · Eclecticism ${analytics.sonicRadar.eclecticism}/100.`,
     },
     {
-      label: 'Crate Depth & Era',
-      value: `Age ${analytics.listeningAge} · ${analytics.obscurityIndex}/100`,
-      note: `${analytics.uniqueArtists} artists & ${analytics.uniqueShows} shows logged (${analytics.discovery.discoveryRatePct}% discovery rate).`,
+      label: 'Discovery',
+      value: `${analytics.discovery.discoveryRatePct}% discoveries`,
+      note: `${analytics.uniqueArtists} artists and ${analytics.uniqueShows} shows in this period.`,
     },
   ];
 
@@ -103,7 +104,12 @@ export function buildAudioPersona(
     archetype,
     tagline,
     dnaTraits,
-    receipts,
+    receipts: receipts.filter(row => {
+      if (row.label === 'Top podcast') return analytics.topShows.length > 0;
+      if (row.label === 'Top artist') return analytics.topArtists.length > 0;
+      if (row.label === 'Top genre') return analytics.topGenres.length > 0;
+      return true;
+    }),
     friendlyCritique,
     tasteCodePayload,
   };

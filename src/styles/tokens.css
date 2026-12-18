@@ -21,21 +21,21 @@
   --accent-brand-hover: oklch(43% 0.09 180);
   --accent-brand-soft: color-mix(in oklch, oklch(50% 0.09 180) 11%, transparent);
 
-  --accent-music: #D94F2A;
-  --accent-music-hover: #BF3F1E;
+  --accent-music: #AD3919;
+  --accent-music-hover: #932D13;
   --accent-music-soft: rgba(217, 79, 42, 0.10);
 
   --accent-podcast: oklch(50% 0.09 180);
   --accent-podcast-hover: oklch(43% 0.09 180);
   --accent-podcast-soft: color-mix(in oklch, oklch(50% 0.09 180) 11%, transparent);
 
-  --accent-brass: #B57B1C;
+  --accent-brass: #80530D;
   --accent-brass-hover: #966312;
   --accent-brass-soft: rgba(181, 123, 28, 0.12);
 
-  --status-ok: oklch(52% 0.13 150);
-  --status-ok-soft: color-mix(in oklch, oklch(52% 0.13 150) 11%, transparent);
-  --status-warn: #A86A11;
+  --status-ok: oklch(45% 0.12 150);
+  --status-ok-soft: color-mix(in oklch, oklch(45% 0.12 150) 11%, transparent);
+  --status-warn: #81500F;
   --status-warn-soft: rgba(168, 106, 17, 0.12);
   --status-danger: #B63326;
   --status-danger-soft: rgba(182, 51, 38, 0.10);
@@ -65,7 +65,6 @@
   --space-12: 48px;
 
   --header-h: 62px;
-  --audition-h: 70px;
   --max-width: 1280px;
 
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -109,7 +108,7 @@
   --status-ok-soft: color-mix(in oklch, oklch(72% 0.13 150) 15%, transparent);
   --status-warn: #E0A83E;
   --status-warn-soft: rgba(224, 168, 62, 0.15);
-  --status-danger: #EC6658;
+  --status-danger: #FF8B79;
   --status-danger-soft: rgba(236, 102, 88, 0.15);
 
   --shadow-card: none;
@@ -137,7 +136,7 @@ html {
 body {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: 0.9375rem;
+  font-size: 1rem;
   line-height: 1.6;
   background-color: var(--bg-canvas);
   color: var(--ink-primary);

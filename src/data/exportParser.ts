@@ -90,7 +90,8 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
   const dedupeMap = new Map<string, StreamEvent>();
   let totalEventsRaw = 0;
 
-  const likedTracksMap = new Map<string, Track>();
+  const savedTracks = new Map<string, string | undefined>();
+  const trackCatalog = new Map<string, Track>();
   const showsMap = new Map<string, Show>();
   const showEpisodeUris = new Map<string, Set<string>>();
   const showPlayStats = new Map<string, { ms: number; plays: number }>();
@@ -186,10 +187,10 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
     ts: string,
     msPlayed: number,
   ) => {
-    if (likedTracksMap.has(uri)) return;
+    if (trackCatalog.has(uri)) return;
     const id = uri.includes(':') ? uri.split(':').pop()! : makeSlugId('trk', `${artistName}_${trackName}`);
     const artistId = makeSlugId('art', artistName);
-    likedTracksMap.set(uri, {
+    trackCatalog.set(uri, {
       id,
       uri,
       name: trackName,
@@ -200,7 +201,7 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
       releaseYear: Number(ts.slice(0, 4)) || 2024,
       durationMs: Math.max(180_000, msPlayed),
       genres: inferGenresFromMetadata(artistName, albumName),
-      addedAt: ts,
+
       isAvailable: true,
       spotifyUrl: uri.startsWith('spotify:track:')
         ? `https://open.spotify.com/track/${id}`
@@ -236,7 +237,10 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
           const track = String(clean.track ?? 'Unknown Track');
           const album = String(clean.album ?? 'Single');
           const uri = String(clean.uri ?? `spotify:track:${makeSlugId('trk', `${artist}_${track}`)}`);
-          registerTrackFromStream(uri, track, artist, album, new Date().toISOString(), 210_000);
+          const added = clean.addedAt ?? clean.addedDate ?? clean.added_at;
+          const addedAt = typeof added === 'string' && Number.isFinite(Date.parse(added)) ? added : undefined;
+          savedTracks.set(uri, addedAt);
+          registerTrackFromStream(uri, track, artist, album, addedAt ?? '', 210_000);
         }
       }
       if (Array.isArray(obj.shows)) {
@@ -274,6 +278,7 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
             : makeSlugId('ep', `${showName}_${name}`);
           const uri = rawUri || `spotify:episode:${id}`;
           const existingShow = showsMap.get(showName.toLowerCase());
+          const progress = episodesMap.get(uri);
           episodesMap.set(uri, {
             id,
             uri,
@@ -283,8 +288,8 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
             publisher: existingShow?.publisher ?? showName,
             description: '',
             releaseDate: new Date().toISOString(),
-            durationMs: 2_100_000,
-            resumePoint: { fullyPlayed: false, resumePositionMs: 0 },
+            durationMs: progress?.durationMs ?? 2_100_000,
+            resumePoint: progress?.resumePoint ?? { fullyPlayed: false, resumePositionMs: 0 },
             saved: true,
             spotifyUrl: rawUri.startsWith('spotify:episode:')
               ? `https://open.spotify.com/episode/${id}`
@@ -306,29 +311,42 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
         const rawItems = Array.isArray(cleanP.items) ? (cleanP.items as Record<string, unknown>[]) : [];
         const items: PlaylistItem[] = [];
         rawItems.forEach((ri, idx) => {
-          const tr = ri.track as Record<string, unknown> | undefined;
+          if (!ri || typeof ri !== 'object') return;
+          const local = ri.localTrack as Record<string, unknown> | undefined;
+          const tr = (ri.track ?? local) as Record<string, unknown> | undefined;
           const ep = ri.episode as Record<string, unknown> | undefined;
           if (tr) {
             const artist = String(tr.artistName ?? 'Unknown');
             const title = String(tr.trackName ?? 'Untitled');
-            const uri = String(tr.trackUri ?? `spotify:track:${makeSlugId('trk', `${artist}_${title}`)}`);
+            const uri = local ? `spotify:local:${id}:${idx}` :
+              String(tr.trackUri ?? tr.uri ?? `spotify:track:${makeSlugId('trk', `${artist}_${title}`)}`);
             registerTrackFromStream(uri, title, artist, String(tr.albumName ?? 'Album'), String(ri.addedDate ?? new Date().toISOString()), 210_000);
-            const trackObj = likedTracksMap.get(uri);
+            const trackObj = trackCatalog.get(uri);
+            if (trackObj && uri.startsWith('spotify:local:')) trackObj.isLocal = true;
             items.push({
               uid: `${id}_${idx}`,
               itemType: 'track',
               uri,
               addedAt: String(ri.addedDate ?? new Date().toISOString()),
               track: trackObj,
+              isLocal: trackObj?.isLocal,
             });
           } else if (ep) {
             const epName = String(ep.episodeName ?? 'Episode');
             const showName = String(ep.showName ?? 'Podcast');
-            const uri = String(ep.episodeUri ?? `spotify:episode:${makeSlugId('ep', `${showName}_${epName}`)}`);
+            const uri = String(ep.episodeUri ?? ep.uri ?? `spotify:episode:${makeSlugId('ep', `${showName}_${epName}`)}`);
             items.push({
               uid: `${id}_${idx}`,
               itemType: 'episode',
               uri,
+              episode: {
+                id: uri.split(':').pop()!, uri, name: epName,
+                showId: makeSlugId('show', showName), showName, publisher: showName,
+                description: '', releaseDate: String(ep.releaseDate ?? ri.addedDate ?? ''),
+                durationMs: Number(ep.durationMs) || 0,
+                resumePoint: { fullyPlayed: false, resumePositionMs: 0 },
+                saved: false, spotifyUrl: 'https://open.spotify.com/',
+              },
               addedAt: String(ri.addedDate ?? new Date().toISOString()),
             });
           }
@@ -498,7 +516,7 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
   const podcastEvents = streams.filter((s) => s.contentType === 'podcast').length;
 
   const artistsMap = new Map<string, { id: string; name: string; genres: string[] }>();
-  for (const t of likedTracksMap.values()) {
+  for (const t of trackCatalog.values()) {
     const aid = t.artistIds[0] ?? 'art_unknown';
     if (!artistsMap.has(aid)) {
       artistsMap.set(aid, { id: aid, name: t.artistNames[0] ?? 'Unknown', genres: t.genres });
@@ -506,7 +524,8 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
   }
 
   const library: LibrarySnapshot = {
-    likedTracks: Array.from(likedTracksMap.values()),
+    catalogTracks: Array.from(trackCatalog.values()),
+    likedTracks: Array.from(savedTracks, ([uri, addedAt]) => ({ ...trackCatalog.get(uri)!, addedAt })),
     playlists,
     followedShows: Array.from(showsMap.values()),
     savedEpisodes: Array.from(episodesMap.values()),

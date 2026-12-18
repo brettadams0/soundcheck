@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import { SoundcheckProvider, useSoundcheck } from './store/SoundcheckContext';
 import { AppShell } from './components/AppShell';
+import { Welcome } from './pages/Welcome';
 import { HomePage } from './pages/HomePage';
 
 const AnalyticsPage = lazy(() =>
@@ -31,7 +32,9 @@ const RouteLoadingFallback: React.FC = () => (
 );
 
 const RouteView: React.FC = () => {
-  const { route } = useSoundcheck();
+  const { route, dataMode, restoring } = useSoundcheck();
+  if (restoring) return <RouteLoadingFallback />;
+  if (dataMode === 'empty' && route !== '/data') return <Welcome />;
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
       <div key={route} className="route-stage">

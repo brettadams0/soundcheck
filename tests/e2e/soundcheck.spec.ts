@@ -1,7 +1,38 @@
+import AxeBuilder from '@axe-core/playwright';
+import { buildDemoDataset } from '../../src/data/demoSeed';
 import { test, expect } from '@playwright/test';
 import { zipSync, strToU8 } from 'fflate';
 
 test.describe('Soundcheck Opaque-Box E2E Suite', () => {
+  // Seed a saved export only in isolated browser tests. Production never imports demoSeed.
+  test.beforeEach(async ({ page }, info) => {
+    if (/imports real|PKCE OAuth|tracks podcast plays|surfaces live/.test(info.title)) return;
+    await page.goto('index.html');
+    await expect(page.getByTestId('welcome')).toBeVisible();
+    const { streams, library, inferences, defaultPinned } = buildDemoDataset();
+    await page.evaluate(async ({ streams, library, inferences, defaultPinned }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('soundcheckDB');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const tx = db.transaction('kv', 'readwrite');
+      const store = tx.objectStore('kv');
+      store.put(defaultPinned, 'pinned_playlists');
+      const musicEvents = streams.filter(e => e.contentType === 'music').length;
+      store.put({ streams, library, inferences, importSummary: {
+        importedAt: new Date().toISOString(), totalEventsKept: streams.length, piiFieldsStripped: {},
+        musicEvents, podcastEvents: streams.length - musicEvents, duplicatesRemoved: 0,
+        dateMin: streams.at(-1)!.ts, dateMax: streams[0]!.ts, sourceFiles: [],
+      } }, 'export_vault');
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    }, { streams, library, inferences, defaultPinned });
+  });
+
   test('boots cleanly with zero errors, supports dual themes, Two-Speed UX, brettadams.ca navigation, and reduced motion', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(err.message));
@@ -13,7 +44,7 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await page.goto('#/');
 
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Soundcheck');
-    await expect(page.getByTestId('home-signin-spotify-btn')).toBeVisible();
+    await expect(page.getByTestId('data-mode-pill')).toContainText('Local export');
     await expect(page.locator('a[href="https://brettadams.ca/"]').first()).toBeAttached();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'paper');
 
@@ -66,7 +97,7 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await expect(page.getByText('Restored', { exact: true }).first()).toBeVisible();
   });
 
-  test('navigates Analytics, tests rankings, filters, Entity Detail Drawer, and Audition Bar', async ({ page }) => {
+  test('navigates Analytics, tests rankings, filters, Entity Detail Drawer, and Spotify link', async ({ page }) => {
     await page.goto('#/analytics');
     await expect(page.getByRole('heading', { name: 'Listening Analytics' })).toBeVisible();
 
@@ -84,8 +115,7 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await page.locator('.data-row.interactive').first().click();
     const drawer = page.getByTestId('entity-detail-drawer');
     await expect(drawer).toBeVisible();
-    await drawer.getByRole('button', { name: /^Audition .+ by .+/ }).click();
-    await expect(page.getByTestId('audition-bar')).toBeVisible();
+    await expect(drawer.getByRole('link', { name: /in Spotify/ })).toHaveAttribute('href', /^https:\/\/open.spotify.com\//);
     await drawer.getByRole('button', { name: 'Close entity detail' }).click();
 
     // Save Top Tracks as Playlist via Dry-Run
@@ -160,7 +190,8 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await page.getByTestId('story-next-btn').click();
     await expect(page.getByTestId('story-deck-card')).toContainText('Slide 02 / 06');
 
-    // Taste Code Compatibility & 1-click Blend Playlist
+    await expect(page.getByLabel(/Compare with Friend/i)).toHaveValue('');
+    await page.getByLabel(/Compare with Friend/i).fill(await page.getByTestId('my-taste-code').inputValue());
     await expect(page.getByTestId('compatibility-result')).toContainText('% Match');
     await page.getByTestId('create-blend-btn').click();
     await expect(page.getByTestId('dry-run-modal')).toBeVisible();
@@ -219,9 +250,11 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await expect(page.getByTestId('import-summary-card')).toContainText('3 fields');
     await expect(page.getByTestId('data-mode-pill')).toContainText(/Local export/i);
 
-    // Purge IndexedDB vault and confirm clean reset back to Sample data
+    // Purge IndexedDB vault and confirm clean return to sign-in
     await page.getByTestId('purge-vault-btn').click();
-    await expect(page.getByTestId('data-mode-pill')).toContainText(/Sample data/i);
+    await expect(page.getByTestId('welcome')).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId('welcome')).toBeVisible();
   });
 
   test('verifies keyboard navigation (Escape closing modals/drawers), aria-live toasts, and Guided vs Power disclosure', async ({ page }) => {
@@ -299,37 +332,49 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await page.keyboard.press('ArrowLeft');
     await expect(deck).toContainText('Slide 01 / 06');
 
-    // Analytics Compare Two Years & On This Day Time Capsule + Audition Embed popover
+    // Analytics Compare Two Years & On This Day Time Capsule
     await page.goto('#/analytics');
     await expect(page.getByTestId('era-compare-card')).toBeVisible();
     await expect(page.getByTestId('time-capsule-card')).toBeVisible();
     await page.getByTestId('compare-year-a').selectOption('2022');
     await expect(page.getByTestId('era-compare-card')).toContainText('2022');
 
-    // Open Audition Bar and toggle Embed panel
-    await page.getByRole('button', { name: /Audition/i }).first().click();
-    await expect(page.getByTestId('audition-bar')).toBeVisible();
-    await page.getByTestId('audition-embed-toggle').click();
-    await expect(page.getByTestId('audition-embed-panel')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Audition/i })).toHaveCount(0);
   });
 
-  test('verifies all 6 routes have zero horizontal overflow and zero broken images', async ({ page }) => {
-    const routes = ['#/', '#/analytics', '#/workbench', '#/podcasts', '#/share', '#/data'];
-    for (const hash of routes) {
-      await page.goto(hash);
-      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-
-      const overflowPx = await page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      );
-      expect(overflowPx, `Horizontal overflow on ${hash}`).toBeLessThanOrEqual(2);
-
-      const brokenImgs = await page.evaluate(() =>
-        Array.from(document.querySelectorAll('img')).filter((img) => !img.complete || img.naturalWidth === 0).length,
-      );
-      expect(brokenImgs, `Broken images on ${hash}`).toBe(0);
-    }
-  });
+  for (const theme of ['paper', 'tape']) {
+    test(`checks readability, mode switching and layout on every page in ${theme}`, async ({ page }, info) => {
+      test.setTimeout(120_000);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.goto('#/');
+      if (theme === 'tape') await page.getByTestId('theme-toggle-btn').click();
+      const width = page.viewportSize()!.width;
+      for (const route of ['', 'analytics', 'workbench', 'podcasts', 'share', 'data']) {
+        await page.goto('#/' + route);
+        await expect(page.getByTestId('guided-hint')).toBeVisible();
+        await page.evaluate(() => document.fonts.ready);
+        const name = route || 'home';
+        await page.screenshot({ path: info.outputPath(`${width}-${theme}-${name}.jpg`), quality: 80 });
+        const audit = await new AxeBuilder({ page }).withRules(['color-contrast', 'label', 'button-name', 'select-name', 'link-name']).analyze();
+        for (const issue of audit.violations) {
+          expect.soft(issue.nodes.map(n => [n.target, n.failureSummary]).slice(0, 5), name + ' ' + issue.id).toEqual([]);
+        }
+        await page.getByTestId('ux-power-btn').click();
+        await expect(page.getByTestId('power-tools')).toBeVisible();
+        await expect(page.getByTestId('guided-hint')).toBeHidden();
+        for (const mode of ['power', 'guided']) {
+          if (mode === 'guided') await page.getByTestId('ux-guided-btn').click();
+          for (const w of width === 390 ? [320, 375, 430, 390] : [width]) {
+            await page.setViewportSize({ width: w, height: page.viewportSize()!.height });
+            const overflow = await page.evaluate(() => [document.documentElement, document.querySelector('main')!]
+              .map(el => el.scrollWidth - el.clientWidth));
+            expect.soft(Math.max(...overflow), `${name} ${w} ${mode}`).toBeLessThanOrEqual(2);
+          }
+        }
+        expect(await page.evaluate(() => [...document.images].filter(i => !i.naturalWidth).length)).toBe(0);
+      }
+    });
+  }
 
   test('completes full PKCE OAuth callback and hydrates live Spotify account using real browser window.fetch', async ({ page }) => {
     const errors: string[] = [];
@@ -435,7 +480,9 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
 
     // Sign out cleanly
     await page.getByTestId('header-signout-btn').click();
-    await expect(page.getByTestId('data-mode-pill')).toContainText(/Sample data/i);
+    await expect(page.getByTestId('welcome')).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId('welcome')).toBeVisible();
   });
 
   test('verifies Guided Wizard step reset, empty-match guard, layered Escape priority, and keyboard row activation', async ({ page }) => {
@@ -457,15 +504,17 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await page.getByTestId('wizard-launch-deduplicate').click();
     await expect(page.getByLabel(/Choose Library or Playlist/i)).toBeVisible();
 
-    // Run Deduplicate on Liked Songs to clean all dupes
+    // Keep the liked-song workflow distinct from the default playlist.
+    await page.locator('#wiz-dedupe-target').selectOption('liked');
     await page.getByTestId('wizard-next-btn').click();
     await page.getByTestId('wizard-next-btn').click();
     await page.getByTestId('wizard-finish-btn').click();
     await page.getByTestId('dry-run-confirm').click();
     await expect(page.getByTestId('dry-run-modal')).toBeHidden();
 
-    // Reopen Deduplicate on Liked Songs -> Step 3 must show empty guard and disable finish button
+    // Reopen the same target and check the empty guard.
     await page.getByTestId('wizard-launch-deduplicate').click();
+    await page.locator('#wiz-dedupe-target').selectOption('liked');
     await page.getByTestId('wizard-next-btn').click();
     await page.getByTestId('wizard-next-btn').click();
     await expect(page.getByTestId('wizard-empty-step3')).toBeVisible();
@@ -484,7 +533,8 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     // Backdrop click closes GuidedWizardModal
     await page.getByTestId('wizard-launch-clean-stale').click();
     await expect(page.getByTestId('guided-wizard-modal')).toBeVisible();
-    await page.getByTestId('guided-wizard-modal').click({ position: { x: 8, y: 8 } });
+    if (page.viewportSize()!.width <= 640) await page.getByRole('button', { name: 'Close wizard' }).click();
+    else await page.getByTestId('guided-wizard-modal').click({ position: { x: 8, y: 8 } });
     await expect(page.getByTestId('guided-wizard-modal')).toBeHidden();
 
     expect(errors).toEqual([]);
@@ -534,17 +584,17 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await page.getByTestId('toggle-select-visible-episodes').click();
     await expect(page.getByTestId('remove-selected-episodes-btn')).toBeHidden();
 
-    // Share Studio: invalid code -> Load sample friend restores match
     await page.goto('#/share');
     await page.getByLabel(/Compare with Friend/i).fill('BAD_CODE');
     await page.getByTestId('reset-friend-code-btn').click();
-    await expect(page.getByTestId('compatibility-result')).toContainText('% Match');
+    await expect(page.getByLabel(/Compare with Friend/i)).toHaveValue('');
+    await expect(page.getByTestId('compatibility-result')).toHaveCount(0);
 
     expect(errors).toEqual([]);
   });
 
-  test('provides unique contextual accessible names for Open and Audition controls across routes', async ({ page }) => {
-    const collectOpenAuditionNames = async () =>
+  test('provides unique contextual accessible names for Open controls across routes', async ({ page }) => {
+    const collectOpenNames = async () =>
       page.evaluate(() => {
         const controls = Array.from(document.querySelectorAll('button, a[href]')).filter((el) => {
           const st = getComputedStyle(el);
@@ -557,69 +607,18 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
 
     // Home: 6 Quick Action buttons must not share bare "Open"
     await page.goto('#/');
-    const homeNames = await collectOpenAuditionNames();
+    await expect(page.getByTestId('wizard-launch-deduplicate')).toBeVisible();
+    const homeNames = await collectOpenNames();
     expect(homeNames.filter((n) => n === 'Open')).toEqual([]);
     expect(homeNames).toContain('Open Clean stale likes');
     expect(homeNames).toContain('Open Deduplicate playlists');
     expect(new Set(homeNames).size).toBe(homeNames.length);
 
-    // Analytics (Tracks & Episodes): Audition buttons must include artist/show context and be unique
-    await page.goto('#/analytics');
-    await expect(page.getByRole('heading', { name: 'Listening Analytics' })).toBeVisible();
-    const trackAuditionNames = (await collectOpenAuditionNames()).filter((n) => n.startsWith('Audition'));
-    expect(trackAuditionNames.length).toBeGreaterThan(0);
-    for (const name of trackAuditionNames) {
-      expect(name).toMatch(/^Audition .+ by .+/);
+    for (const route of ['analytics', 'podcasts', 'workbench']) {
+      await page.goto('#/' + route);
+      await expect(page.getByTestId('guided-hint')).toBeVisible();
+      await expect(page.getByRole('button', { name: /^(Audition|Play )/ })).toHaveCount(0);
     }
-    expect(new Set(trackAuditionNames).size).toBe(trackAuditionNames.length);
-
-    await page.getByTestId('rank-tab-episodes').click();
-    const epAuditionNames = (await collectOpenAuditionNames()).filter((n) => n.startsWith('Audition'));
-    expect(epAuditionNames.length).toBeGreaterThan(0);
-    expect(new Set(epAuditionNames).size).toBe(epAuditionNames.length);
-
-    // Entity Detail Drawer + Audition Bar: contextual Audition and Open in Spotify labels
-    await page.getByTestId('rank-tab-tracks').click();
-    await page.locator('.data-row.interactive').first().click();
-    const drawer = page.getByTestId('entity-detail-drawer');
-    await expect(drawer).toBeVisible();
-    const drawerAudition = drawer.getByRole('button', { name: /^Audition .+ by .+/ });
-    await expect(drawerAudition).toBeVisible();
-    await expect(drawer.getByRole('link', { name: /^Open .+ in Spotify$/ })).toBeVisible();
-    await drawerAudition.click();
-    await expect(page.getByTestId('audition-bar')).toBeVisible();
-    await expect(page.getByTestId('audition-bar').locator('a.audition-spotify-link')).toHaveAttribute(
-      'aria-label',
-      /^Open .+ by .+ in Spotify$/,
-    );
-    await drawer.getByRole('button', { name: 'Close entity detail' }).click();
-
-    // Workbench: playlist Audition buttons include artist and stay unique even for duplicate tracks
-    await page.goto('#/workbench');
-    await expect(page.getByRole('heading', { name: 'Music & Playlist Workbench' })).toBeVisible();
-    const wbAuditionNames = (await collectOpenAuditionNames()).filter((n) => n.startsWith('Audition'));
-    expect(wbAuditionNames.length).toBeGreaterThan(0);
-    for (const name of wbAuditionNames) {
-      expect(name).toMatch(/^Audition .+ by .+/);
-    }
-    expect(new Set(wbAuditionNames).size).toBe(wbAuditionNames.length);
-
-    // Podcasts (Sweeper & Up Next): no bare "Audition", all include show context
-    await page.goto('#/podcasts');
-    await expect(page.getByRole('heading', { name: /Podcast Studio/i })).toBeVisible();
-    const podSweeperNames = (await collectOpenAuditionNames()).filter((n) => n.startsWith('Audition'));
-    expect(podSweeperNames.length).toBeGreaterThan(0);
-    for (const name of podSweeperNames) {
-      expect(name).toMatch(/^Audition .+ by .+/);
-    }
-    await page.getByRole('tab', { name: /Up Next/i }).click();
-    const upNextNames = (await collectOpenAuditionNames()).filter((n) => n.startsWith('Audition'));
-    expect(upNextNames.length).toBeGreaterThan(0);
-    expect(upNextNames.filter((n) => n === 'Audition')).toEqual([]);
-    for (const name of upNextNames) {
-      expect(name).toMatch(/^Audition .+ by .+/);
-    }
-    expect(new Set(upNextNames).size).toBe(upNextNames.length);
   });
 
   test('renders Share 1:1 Iceberg card without truncating or overflowing artist names', async ({ page }) => {

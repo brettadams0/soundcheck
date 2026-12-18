@@ -566,10 +566,10 @@ export function computeAnalytics(
   const streamTrackLookup = new Map(streamTopTracks.map((t) => [t.uri, t]));
   const topTracks: RankedItem[] =
     liveTrackList.length > 0
-      ? liveTrackList.slice(0, 25).map((tr, idx) => {
+      ? liveTrackList.slice(0, 25).map((tr) => {
           const matched = streamTrackLookup.get(tr.uri);
-          const estStreams = matched?.streams ?? Math.max(1, Math.round((26 - idx) / 3));
-          const estMin = matched?.minutes ?? Math.round((tr.durationMs / 60_000) * estStreams * 10) / 10;
+          const estStreams = matched?.streams ?? 0;
+          const estMin = matched?.minutes ?? 0;
           return {
             id: tr.id,
             uri: tr.uri,
@@ -589,10 +589,10 @@ export function computeAnalytics(
   const streamArtistLookup = new Map(streamTopArtists.map((a) => [a.name.toLowerCase(), a]));
   const topArtists: RankedItem[] =
     liveArtistList.length > 0
-      ? liveArtistList.slice(0, 25).map((art, idx) => {
+      ? liveArtistList.slice(0, 25).map((art) => {
           const matched = streamArtistLookup.get(art.name.toLowerCase());
-          const estStreams = matched?.streams ?? Math.max(1, Math.round((26 - idx) / 2));
-          const estMin = matched?.minutes ?? Math.round(estStreams * 3.6);
+          const estStreams = matched?.streams ?? 0;
+          const estMin = matched?.minutes ?? 0;
           return {
             id: art.id,
             uri: art.uri,

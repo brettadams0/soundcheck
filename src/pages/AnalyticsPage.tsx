@@ -1,9 +1,9 @@
+import { SpotifyLink } from '../components/SpotifyLink';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   ListPlus,
-  Play,
   Search,
   Trash2,
   Upload,
@@ -28,7 +28,7 @@ import { onKeyboardActivate } from '../utils/keyboard';
 type RankingTab = 'tracks' | 'artists' | 'albums' | 'genres' | 'shows' | 'episodes';
 
 export const AnalyticsPage: React.FC = () => {
-  const {
+  const { uxMode,
     analytics,
     streams,
     library,
@@ -42,7 +42,6 @@ export const AnalyticsPage: React.FC = () => {
     contentFilter,
     setContentFilter,
     openEntity,
-    startAudition,
     requestMutation,
     navigate,
   } = useSoundcheck();
@@ -56,10 +55,10 @@ export const AnalyticsPage: React.FC = () => {
   const livePodcastPlayCount = analytics.podcastAnalytics.completionFunnel[0]?.count ?? 0;
   const livePodcastNote = isLiveApiOnly
     ? livePodcastPlayCount > 0
-      ? 'Live podcast metrics are derived from episode resume_point progress on saved episodes and followed shows — Spotify’s API does not expose full podcast play history.'
+      ? 'Podcast time comes from saved progress. Spotify does not provide listening dates or repeat plays for episodes.'
       : liveAnalyticsData?.resumePointsAvailable === false
-        ? 'Spotify’s live API does not expose podcast play history, and this session lacks playback-position access. Sign out and sign in again to include episode resume progress, or upload a Spotify Export ZIP.'
-        : 'Spotify’s live Web API (/me/player/recently-played and /me/top/*) only returns music tracks, not podcast play history. Upload a Spotify Export ZIP to track full podcast plays, minutes, and shows.'
+        ? 'Spotify’s live API does not expose podcast play history. No episode progress was returned. Sign out and sign in again to include episode resume progress, or upload a Spotify Export ZIP.'
+        : 'Spotify’s live API only returns music listening history. Upload a Spotify Export ZIP to track full podcast plays, minutes, and shows.'
     : undefined;
 
   const activeRankings = useMemo(() => {
@@ -106,22 +105,9 @@ export const AnalyticsPage: React.FC = () => {
         { key: 'all', label: 'All time' },
       ];
 
-  const durationByUri = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const tr of library.likedTracks) map.set(tr.uri, tr.durationMs);
-    for (const ep of library.savedEpisodes) map.set(ep.uri, ep.durationMs);
-    for (const pl of library.playlists) {
-      for (const item of pl.items) {
-        if (item.track) map.set(item.uri, item.track.durationMs);
-        else if (item.episode) map.set(item.uri, item.episode.durationMs);
-      }
-    }
-    return map;
-  }, [library]);
-
   const savableRankingUris = useMemo(
-    () => activeRankings.filter((r) => r.uri.startsWith('spotify:track:') || r.uri.startsWith('spotify:episode:')),
-    [activeRankings],
+    () => activeRankings.filter(r => dataMode === 'live' ? /^spotify:(track|episode):[a-zA-Z0-9]{22}$/.test(r.uri) : /^spotify:(track|episode):/.test(r.uri)),
+    [activeRankings, dataMode],
   );
 
   const handleSaveTopAsPlaylist = () => {
@@ -183,9 +169,16 @@ export const AnalyticsPage: React.FC = () => {
       <header className="page-header">
         <div>
           <h1 className="page-title">Listening Analytics</h1>
-          <p className="page-subtitle">
-            Top rankings, diurnal listening clock, 52-week calendar, skip patterns, sonic profile, obscurity iceberg, and podcast completion.
-          </p>
+          {uxMode === 'guided' ? (
+            <p className="page-subtitle" data-testid="guided-hint">Choose a time range, then open a track, artist or show to see your listening history.</p>
+          ) : (
+            <div className="power-tools" data-testid="power-tools">
+              <strong>Power</strong>
+              <button type="button" className="btn btn-sm" onClick={() => { document.getElementById('history-explorer-heading')?.scrollIntoView() }}>{'Search plays'}</button>
+              <button type="button" className="btn btn-sm" onClick={() => { document.getElementById('playlist-health-heading')?.scrollIntoView() }}>{'Playlist scores'}</button>
+              <button type="button" className="btn btn-sm" onClick={() => { setDateRange('all'); setContentFilter('all') }}>{'Reset filters'}</button>
+            </div>
+          )}
         </div>
 
         <div className="page-actions">
@@ -231,7 +224,7 @@ export const AnalyticsPage: React.FC = () => {
             <span className="text-xs muted">
               {liveAnalyticsScope === 'hybrid_export'
                 ? 'Using your local Extended Streaming History for exact multi-year music & podcast plays, skip rates, and calendar heatmaps.'
-                : 'Spotify’s live API returns music top charts and your last 50 music plays (no podcast play history — live podcast stats reflect episode resume progress only). Drop an optional Spotify Export ZIP for full multi-year music and podcast history.'}
+                : 'Spotify ranks your favorites separately. Totals estimate time from up to 50 recent track lengths and podcast progress. Import history for actual play times, dates and skips.'}
             </span>
           </div>
           <div className="row-wrap">
@@ -265,11 +258,11 @@ export const AnalyticsPage: React.FC = () => {
       {/* KPI Strip */}
       <section className="grid-4" aria-label="Key listening metrics">
         <div className="kpi-tile">
-          <span className="section-label">Total listening</span>
+          <span className="section-label">{isLiveApiOnly ? 'Estimated time' : 'Total listening'}</span>
           <span className="kpi-value">
             <AnimatedNumber value={analytics.totalMinutes} format={(n) => formatMinutesHuman(Math.round(n))} />
           </span>
-          <span className="kpi-meta">{formatNumber(analytics.totalStreams)} plays</span>
+          <span className="kpi-meta">{formatNumber(analytics.totalStreams)} {isLiveApiOnly ? 'recent tracks and progress entries' : 'plays'}</span>
         </div>
         <div className="kpi-tile">
           <span className="section-label">Music / Podcasts</span>
@@ -308,6 +301,13 @@ export const AnalyticsPage: React.FC = () => {
           </span>
         </div>
         <div className="kpi-tile">
+          {isLiveApiOnly ? (
+            <>
+              <span className="section-label">Skips and streaks</span>
+              <span className="kpi-meta">Import listening history to see skips, completion and consecutive days.</span>
+              <button type="button" className="range-link" onClick={() => navigate('/data')}>Import history</button>
+            </>
+          ) : <>
           <span className="section-label">Streaks &amp; completion</span>
           <span className="kpi-value">
             <AnimatedNumber value={analytics.streaks.longestDays} format={(n) => `${Math.round(n)}d max`} />
@@ -315,6 +315,7 @@ export const AnalyticsPage: React.FC = () => {
           <span className="kpi-meta">
             {analytics.completionRatePct}% completed · {analytics.skipRatePct}% skipped
           </span>
+          </>}
         </div>
       </section>
 
@@ -428,31 +429,7 @@ export const AnalyticsPage: React.FC = () => {
 
               <div className="row rank-row-meta">
                 {(rankingTab === 'tracks' || rankingTab === 'episodes') && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-icon"
-                    aria-label={item.subtitle ? `Audition ${item.name} by ${item.subtitle}` : `Audition ${item.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      startAudition({
-                        id: item.id,
-                        uri: item.uri,
-                        title: item.name,
-                        subtitle: item.subtitle,
-                        type: rankingTab === 'episodes' ? 'episode' : 'track',
-                        durationMs: durationByUri.get(item.uri) ?? 210_000,
-                        spotifyUrl: item.uri.startsWith('spotify:track:')
-                          ? `https://open.spotify.com/track/${item.id}`
-                          : item.uri.startsWith('spotify:episode:')
-                            ? `https://open.spotify.com/episode/${item.id}`
-                            : 'https://open.spotify.com/',
-                        seed: item.seed,
-                        imageUrl: item.imageUrl,
-                      });
-                    }}
-                  >
-                    <Play size={14} />
-                  </button>
+                  <SpotifyLink uri={item.uri} title={`${item.name} by ${item.subtitle}`} />
                 )}
                 <div className="rank-stat-col">
                   <div className="font-mono text-sm" style={{ fontWeight: 600 }}>
@@ -654,7 +631,7 @@ export const AnalyticsPage: React.FC = () => {
         <div className="card stack-md">
           <div>
             <h2 className="card-title">Decades &amp; listening age</h2>
-            <p className="card-subtitle">How your plays distribute across release eras.</p>
+            <p className="card-subtitle">Listening age estimates how old a fan who discovered these songs at 19 would be today.</p>
           </div>
           <EraTimeline decades={analytics.eraTimeline} listeningAge={analytics.listeningAge} />
         </div>
@@ -674,7 +651,7 @@ export const AnalyticsPage: React.FC = () => {
 
         <div className="card stack-md">
           <div>
-            <h2 className="card-title">Obscurity iceberg</h2>
+            <h2 className="card-title">Mainstream artists and deep cuts</h2>
             <p className="card-subtitle">Where your top artists sit from mainstream staples to deep cuts.</p>
           </div>
           <IcebergChart
@@ -748,7 +725,7 @@ export const AnalyticsPage: React.FC = () => {
         <div className="row-between" style={{ flexWrap: 'wrap' }}>
           <div>
             <h2 id="history-explorer-heading" className="card-title">
-              Listening history ({formatNumber(filteredHistory.length)} events)
+              {isLiveApiOnly ? 'Recent tracks and episode progress' : 'Listening history'} ({formatNumber(filteredHistory.length)} events)
             </h2>
           </div>
           <div className="row-wrap">
@@ -806,9 +783,9 @@ export const AnalyticsPage: React.FC = () => {
                 </div>
               </div>
               <div className="row history-log-meta">
-                {ev.skipped && <span className="badge badge-danger history-skip-badge">Skipped</span>}
+                {!isLiveApiOnly && ev.skipped && <span className="badge badge-danger history-skip-badge">Skipped</span>}
                 <span className="font-mono text-xs muted">{formatDurationMs(ev.msPlayed)}</span>
-                <span className="font-mono text-xs muted">{formatShortDate(ev.ts)}</span>
+                <span className="font-mono text-xs muted">{isLiveApiOnly && ev.contentType === 'podcast' ? 'Progress' : formatShortDate(ev.ts)}</span>
               </div>
             </div>
           )}

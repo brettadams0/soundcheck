@@ -9,14 +9,8 @@ interface EraTimelineProps {
 
 export const EraTimeline: React.FC<EraTimelineProps> = ({ decades, listeningAge }) => {
   const maxPct = Math.max(10, ...decades.map((d) => d.sharePct));
-  const peakDecade = [...decades].sort((a, b) => b.minutes - a.minutes)[0];
 
-  const ageCaption =
-    listeningAge >= 42
-      ? `Your ears live in the crate room — deep catalog pressings pull your Listening Age up to ${listeningAge}.`
-      : listeningAge <= 26
-        ? `Fresh-pressed rotation: you lean strongly toward current-decade releases (${peakDecade?.decade ?? '2020s'}).`
-        : `A balanced vinyl shelf: anchored in the ${peakDecade?.decade ?? '2020s'} with steady classics pulling your Listening Age to ${listeningAge}.`;
+  const ageCaption = 'This score imagines you were 19 when the music you play most was released. It uses listening time to weight each year. Missing release years are estimated.';
 
   return (
     <div className="stack-md">
@@ -51,7 +45,7 @@ export const EraTimeline: React.FC<EraTimelineProps> = ({ decades, listeningAge 
       </div>
 
       <div className="editorial-caption">
-        <strong>What this means for you:</strong> {ageCaption}
+        {ageCaption}
       </div>
     </div>
   );

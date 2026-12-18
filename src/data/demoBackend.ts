@@ -33,6 +33,7 @@ export class DemoLocalBackend implements ISpotifyBackend {
   }
 
   private indexCatalog(snap: LibrarySnapshot): void {
+    for (const t of snap.catalogTracks ?? []) this.catalogTracks.set(t.uri, t);
     for (const t of snap.likedTracks) this.catalogTracks.set(t.uri, t);
     for (const e of snap.savedEpisodes) this.catalogEpisodes.set(e.uri, e);
     for (const pl of snap.playlists) {
@@ -82,7 +83,7 @@ export class DemoLocalBackend implements ISpotifyBackend {
     description?: string;
     isPublic?: boolean;
   }): Promise<Playlist> {
-    const id = `pl_custom_${++this.uidCounter}`;
+    const id = `pl_custom_${crypto.randomUUID()}`;
     const playlist: Playlist = {
       id,
       uri: `spotify:playlist:${id}`,

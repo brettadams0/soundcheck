@@ -1,3 +1,4 @@
+import { useStaleLikes } from '../utils/useStaleLikes';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Sparkles, X } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
@@ -6,8 +7,8 @@ import {
   detectPlaylistDuplicates,
   detectTrackDuplicates,
   evaluateSmartRules,
-  findStaleLikedTracks,
   packCommuteQueue,
+  playlistSource,
 } from '../engines/managementEngine';
 import type { SmartRuleSet } from '../types/domain';
 import { formatDurationMs, formatRelativeDays } from '../utils/format';
@@ -22,7 +23,7 @@ const SMART_TEMPLATES: { id: string; label: string; desc: string; rules: SmartRu
     rules: {
       combinator: 'AND',
       conditions: [
-        { id: 'c1', field: 'plays', operator: 'gt', value: '5' },
+        { id: 'c1', field: 'plays', operator: 'gt', value: '4' },
         { id: 'c2', field: 'skipRate', operator: 'lt', value: '10' },
         { id: 'c3', field: 'available', operator: 'is', value: 'true' },
       ],
@@ -58,7 +59,8 @@ const SMART_TEMPLATES: { id: string; label: string; desc: string; rules: SmartRu
 ];
 
 export const GuidedWizardModal: React.FC = () => {
-  const { activeWizardId, closeWizard, library, streams, requestMutation, navigate, pendingMutation } = useSoundcheck();
+  const { activeWizardId, closeWizard, library, streams, dataMode, loadPlaylistItems, requestMutation, navigate, pendingMutation } = useSoundcheck();
+  const sourceTracks = playlistSource(library);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
@@ -69,35 +71,39 @@ export const GuidedWizardModal: React.FC = () => {
 
   useEffect(() => {
     setStep(1);
+    setDedupeTarget(undefined);
+    setIncludeEditions(false);
   }, [activeWizardId]);
 
   useEscapeKey(Boolean(activeWizardId) && !pendingMutation, handleClose);
-  useDialogFocus(Boolean(activeWizardId), panelRef);
+  useDialogFocus(Boolean(activeWizardId) && !pendingMutation, panelRef);
 
   // Wizard-specific parameters
   const [staleMonths, setStaleMonths] = useState(12);
-  const [dedupeTarget, setDedupeTarget] = useState<string>('liked');
+  const [chosenTarget, setDedupeTarget] = useState<string>();
+  const dedupeTarget = chosenTarget ?? library.playlists.find(p => !p.readOnly && p.items.length)?.id ?? 'liked';
   const [podSweepKind, setPodSweepKind] = useState<'finished' | 'abandoned' | 'stale'>('finished');
   const [commuteMin, setCommuteMin] = useState(40);
   const [commuteMode, setCommuteMode] = useState<'podcast' | 'music' | 'mixed'>('mixed');
   const [smartTemplateId, setSmartTemplateId] = useState<string>('zero-skip');
 
-  const staleCandidates = useMemo(
-    () => findStaleLikedTracks(library.likedTracks, streams, staleMonths, 6),
-    [library.likedTracks, streams, staleMonths],
-  );
+  const { candidates: staleCandidates, note: staleNote } = useStaleLikes(staleMonths);
+  const [includeEditions, setIncludeEditions] = useState(false);
 
   const selectedPlaylist = useMemo(
     () => library.playlists.find((p) => !p.readOnly && p.id === dedupeTarget) ?? null,
     [library.playlists, dedupeTarget],
   );
-  const effectiveDedupeTarget = selectedPlaylist ? selectedPlaylist.id : 'liked';
+  const [loadingPlaylist, setLoadingPlaylist] = useState(false);
+  const blockedPlaylist = dedupeTarget !== 'liked' && !selectedPlaylist;
 
-  const dupeMatches = useMemo(() => {
-    if (effectiveDedupeTarget === 'liked') return detectTrackDuplicates(library.likedTracks);
+  const matches = useMemo(() => {
+    if (activeWizardId !== 'deduplicate') return [];
+    if (dedupeTarget === 'liked') return detectTrackDuplicates(library.likedTracks);
     if (selectedPlaylist) return detectPlaylistDuplicates(selectedPlaylist.items);
     return [];
-  }, [effectiveDedupeTarget, library.likedTracks, selectedPlaylist]);
+  }, [activeWizardId, dedupeTarget, library.likedTracks, selectedPlaylist]);
+  const dupeMatches = includeEditions ? matches : matches.filter(m => m.layer !== 'fuzzy');
 
   const podBuckets = useMemo(() => categorizeSavedEpisodes(library.savedEpisodes), [library.savedEpisodes]);
   const podTargets =
@@ -113,15 +119,15 @@ export const GuidedWizardModal: React.FC = () => {
         targetMinutes: commuteMin,
         mode: commuteMode,
         episodes: library.savedEpisodes,
-        tracks: library.likedTracks,
+        tracks: sourceTracks,
       }),
-    [commuteMin, commuteMode, library.savedEpisodes, library.likedTracks],
+    [commuteMin, commuteMode, library.savedEpisodes, sourceTracks],
   );
 
   const activeTemplate = SMART_TEMPLATES.find((t) => t.id === smartTemplateId) ?? SMART_TEMPLATES[0]!;
   const smartMatches = useMemo(
-    () => evaluateSmartRules(library.likedTracks, streams, activeTemplate.rules),
-    [library.likedTracks, streams, activeTemplate],
+    () => evaluateSmartRules(sourceTracks, streams, activeTemplate.rules),
+    [sourceTracks, streams, activeTemplate],
   );
 
   const matchCount =
@@ -157,14 +163,14 @@ export const GuidedWizardModal: React.FC = () => {
           title: 'Prune Stale Liked Songs',
           summary: `Remove ${uris.length} tracks unplayed for over ${staleMonths} months from Liked Songs.`,
           targetName: 'Liked Songs',
-          warnings: [],
+          warnings: [staleNote],
           actionType: 'prune_stale_likes',
           diffs: staleCandidates.map((c) => ({
             op: 'remove',
             label: `${c.track.name} — ${c.track.artistNames[0]}`,
             detail: c.lastPlayedTs
               ? `Last played ${formatRelativeDays(c.lastPlayedTs)}`
-              : `Never played · added ${c.daysSinceAdded}d ago`,
+              : `No play in the archive · added ${c.daysSinceAdded}d ago`,
             uri: c.track.uri,
           })),
         },
@@ -177,7 +183,7 @@ export const GuidedWizardModal: React.FC = () => {
     }
 
     if (activeWizardId === 'deduplicate' && dupeMatches.length > 0) {
-      if (effectiveDedupeTarget === 'liked') {
+      if (dedupeTarget === 'liked') {
         const uris = dupeMatches.map((m) => m.removeUri);
         requestMutation(
           {
@@ -324,7 +330,7 @@ export const GuidedWizardModal: React.FC = () => {
       <div ref={panelRef} tabIndex={-1} className="modal-panel">
         <div className="modal-header">
           <div>
-            <div className="section-label">Guided 3-Step Quick Action</div>
+            <div className="section-label">{activeWizardId === 'share-card' ? 'Share' : 'Guided edit'}</div>
             <h2 id="wizard-modal-title" className="card-title" style={{ marginTop: 4 }}>
               {titles[activeWizardId] ?? 'Quick Action Wizard'}
             </h2>
@@ -340,11 +346,11 @@ export const GuidedWizardModal: React.FC = () => {
         </div>
 
         <div className="modal-body stack-md">
-          <div className="wizard-step-strip">
+          {activeWizardId !== 'share-card' && <div className="wizard-step-strip">
             <div className={`wizard-step-pill ${step === 1 ? 'active' : 'done'}`}>1. Configure</div>
             <div className={`wizard-step-pill ${step === 2 ? 'active' : step > 2 ? 'done' : ''}`}>2. Review</div>
-            <div className={`wizard-step-pill ${step === 3 ? 'active' : ''}`}>3. Preview &amp; Apply</div>
-          </div>
+            <div className={`wizard-step-pill ${step === 3 ? 'active' : ''}`}>3. Preview</div>
+          </div>}
 
           {activeWizardId === 'clean-stale' && (
             <>
@@ -369,12 +375,13 @@ export const GuidedWizardModal: React.FC = () => {
                     />
                   </div>
                   <div className="callout">
-                    <span className="font-mono">{staleCandidates.length}</span> stale liked songs matched.
+                    {staleNote} <span className="font-mono">{staleCandidates.length}</span> stale liked songs matched.
                   </div>
                 </div>
               )}
               {step === 2 && (
                 <div className="diff-list">
+                  {staleCandidates.length > 25 && <p className="diff-item">First 25 of {staleCandidates.length}. The final preview includes every song.</p>}
                   {staleCandidates.slice(0, 25).map((c) => (
                     <div key={c.track.id} className="diff-item">
                       <div className="min-w-0">
@@ -396,13 +403,13 @@ export const GuidedWizardModal: React.FC = () => {
                   <div className="callout callout-ok">
                     <Sparkles size={18} />
                     <p className="text-sm">
-                      Ready to open Dry-Run Diff Preview for <strong>{staleCandidates.length}</strong> stale tracks. Nothing changes until you confirm the diff, and a snapshot will be saved for 1-click Undo.
+                      Review all <strong>{staleCandidates.length}</strong> songs in the preview. Nothing changes until you confirm.
                     </p>
                   </div>
                 ) : (
                   <div className="callout" data-testid="wizard-empty-step3">
                     <p className="text-sm muted">
-                      No stale tracks matched this threshold. Go back to Step 1 to lower the inactivity window.
+                      No stale tracks matched. {staleNote}
                     </p>
                   </div>
                 )
@@ -415,28 +422,45 @@ export const GuidedWizardModal: React.FC = () => {
               {step === 1 && (
                 <div className="stack-md">
                   <p className="text-sm">
-                    Soundcheck checks 3 layers: Exact URIs, identical recording ISRCs across Deluxe/Compilation releases, and fuzzy title+artist editions.
+                    Keep the first copy of each track or episode. Songs with the same recording code (ISRC) also match. Only editable playlists appear here.
                   </p>
+                  {!library.playlists.some(p => !p.readOnly) && (
+                    <div className="callout">No editable playlists. Sign in or import a Spotify account archive with playlist files. Streaming history alone contains no playlists.</div>
+                  )}
                   <div className="field">
                     <label className="field-label" htmlFor="wiz-dedupe-target">Choose Library or Playlist</label>
                     <select
                       id="wiz-dedupe-target"
                       className="select"
-                      value={effectiveDedupeTarget}
-                      onChange={(e) => setDedupeTarget(e.target.value)}
+                      disabled={loadingPlaylist}
+                      value={dedupeTarget}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        setDedupeTarget(id);
+                        setIncludeEditions(false);
+                        if (dataMode === 'live' && library.playlists.find(p => p.id === id)?.itemsPending) {
+                          setLoadingPlaylist(true);
+                          void loadPlaylistItems(id).finally(() => setLoadingPlaylist(false));
+                        }
+                      }}
                     >
-                      <option value="liked">Liked Songs ({library.likedTracks.length} tracks)</option>
+                      {blockedPlaylist && <option value={dedupeTarget} disabled>Unavailable playlist</option>}
                       {library.playlists
                         .filter((p) => !p.readOnly)
                         .map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.name} ({p.items.length} items)
+                            {p.name} ({p.itemsPending ? 'select to load' : p.items.length + ' items'})
                           </option>
                         ))}
+                      <option value="liked">Liked Songs ({library.likedTracks.length} tracks)</option>
                     </select>
                   </div>
+                  <label className="row text-sm">
+                    <input type="checkbox" checked={includeEditions} onChange={e => setIncludeEditions(e.target.checked)} />
+                    Include possible editions by title and artist ({matches.filter(m => m.layer === 'fuzzy').length})
+                  </label>
                   <div className="callout">
-                    Detected <strong className="font-mono">{dupeMatches.length}</strong> duplicate entries.
+                    {loadingPlaylist ? 'Loading playlist…' : blockedPlaylist ? 'Cannot edit this playlist. Choose another one.' : `${dupeMatches.length} duplicate entries found.`}
                   </div>
                 </div>
               )}
@@ -461,7 +485,7 @@ export const GuidedWizardModal: React.FC = () => {
                   <div className="callout callout-ok">
                     <Sparkles size={18} />
                     <p className="text-sm">
-                      Ready to preview removal of <strong>{dupeMatches.length}</strong> duplicates while preserving your earliest original copy.
+                      Review <strong>{dupeMatches.length}</strong> duplicates before removal. The first copy stays.
                     </p>
                   </div>
                 ) : (
@@ -526,7 +550,7 @@ export const GuidedWizardModal: React.FC = () => {
                   <div className="callout callout-ok">
                     <Sparkles size={18} />
                     <p className="text-sm">
-                      Ready to open Dry-Run Diff Preview to sweep <strong>{podTargets.length}</strong> podcast episodes with instant Undo protection.
+                      Review <strong>{podTargets.length}</strong> episodes before removing them.
                     </p>
                   </div>
                 ) : (
@@ -573,12 +597,13 @@ export const GuidedWizardModal: React.FC = () => {
                   </div>
                   <div className="callout">
                     Packed <strong className="font-mono">{commuteResult.totalMinutes} min</strong> across{' '}
-                    <strong>{commuteResult.items.length}</strong> items using exact remaining resume times.
+                    <strong>{commuteResult.items.length}</strong> items. {dataMode === 'export' ? 'Track lengths and episode progress are estimates.' : 'Uses track lengths and remaining episode time.'}
                   </div>
                 </div>
               )}
               {step === 2 && (
                 <div className="diff-list">
+                  {!commuteResult.items.length && <p className="diff-item">No items fit. Go back to change the mix or duration.</p>}
                   {commuteResult.items.map((item) => (
                     <div key={item.uri} className="diff-item">
                       <div className="min-w-0">
@@ -597,7 +622,7 @@ export const GuidedWizardModal: React.FC = () => {
                   <div className="callout callout-ok">
                     <Sparkles size={18} />
                     <p className="text-sm">
-                      Ready to save this exact-fit <strong>{commuteResult.totalMinutes}-minute</strong> queue as a fresh playlist.
+                      Save this <strong>{commuteResult.totalMinutes}-minute</strong> queue as a fresh playlist.
                     </p>
                   </div>
                 ) : (
@@ -615,6 +640,7 @@ export const GuidedWizardModal: React.FC = () => {
             <>
               {step === 1 && (
                 <div className="stack-sm">
+                  <p className="text-sm" role="status">{smartMatches.length} matches in {library.likedTracks.length ? 'Liked Songs' : 'imported tracks'}. {dataMode === 'export' && 'Spotify exports omit release dates. Year and genre filters use estimates.'}</p>
                   {SMART_TEMPLATES.map((tpl) => (
                     <button
                       key={tpl.id}
@@ -642,6 +668,7 @@ export const GuidedWizardModal: React.FC = () => {
               )}
               {step === 2 && (
                 <div className="diff-list">
+                  {!smartMatches.length && <p className="diff-item">No matches. Go back to choose a different rule.</p>}
                   {smartMatches.map((t) => (
                     <div key={t.id} className="diff-item">
                       <div className="min-w-0">
@@ -675,11 +702,11 @@ export const GuidedWizardModal: React.FC = () => {
           {activeWizardId === 'share-card' && (
             <div className="stack-md">
               <p className="text-sm">
-                Soundcheck’s Share Studio prints crisp 2x PNG and SVG listening artifacts — Thermal Receipts, 6-Tier Icebergs, Vinyl Liner Notes, 3x3–5x5 Cover Grids, and Festival Posters — completely offline with zero CORS failures.
+                Choose a receipt, iceberg, record sleeve, cover grid or festival poster. Save your design as a PNG or SVG.
               </p>
               <div className="callout callout-ok">
                 <Sparkles size={18} />
-                <p className="text-sm">Click Continue to open the Share Studio with your current listening tape loaded.</p>
+                <p className="text-sm">Review the card before sharing. Saving a file keeps it on your device.</p>
               </div>
             </div>
           )}
@@ -700,6 +727,7 @@ export const GuidedWizardModal: React.FC = () => {
               type="button"
               className="btn btn-primary"
               onClick={() => setStep((s) => (s === 1 ? 2 : 3))}
+              disabled={activeWizardId === 'deduplicate' && (loadingPlaylist || blockedPlaylist)}
               data-testid="wizard-next-btn"
             >
               Next
@@ -713,7 +741,7 @@ export const GuidedWizardModal: React.FC = () => {
               disabled={!canExecute}
               data-testid="wizard-finish-btn"
             >
-              {activeWizardId === 'share-card' ? 'Open Share Studio' : 'Open Dry-Run Preview'}
+              {activeWizardId === 'share-card' ? 'Open Share Studio' : 'Preview changes'}
             </button>
           )}
         </div>

@@ -1,7 +1,7 @@
+import { SpotifyLink } from '../components/SpotifyLink';
 import React, { useMemo, useState } from 'react';
-import { CalendarClock, GitCompareArrows, Play } from 'lucide-react';
+import { CalendarClock, GitCompareArrows } from 'lucide-react';
 import type { StreamEvent } from '../types/domain';
-import { useSoundcheck } from '../store/SoundcheckContext';
 import { formatMinutesHuman } from '../utils/format';
 
 interface EraCompareCardProps {
@@ -60,7 +60,6 @@ function summarizeYear(streams: StreamEvent[], year: number): YearSnapshot {
 }
 
 export const EraCompareCard: React.FC<EraCompareCardProps> = ({ streams }) => {
-  const { startAudition } = useSoundcheck();
 
   const availableYears = useMemo(() => {
     const yrs = new Set<number>();
@@ -219,25 +218,7 @@ export const EraCompareCard: React.FC<EraCompareCardProps> = ({ streams }) => {
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-icon"
-                    aria-label={`Audition ${title} by ${sub} (${entry.year})`}
-                    onClick={() =>
-                      startAudition({
-                        id: entry.top.id,
-                        uri: entry.top.uri,
-                        title,
-                        subtitle: sub,
-                        type: isPod ? 'episode' : 'track',
-                        durationMs: Math.max(30_000, entry.top.msPlayed),
-                        spotifyUrl: 'https://open.spotify.com/',
-                        seed: entry.top.id,
-                      })
-                    }
-                  >
-                    <Play size={13} />
-                  </button>
+                  <SpotifyLink uri={entry.top.uri} title={`${title} by ${sub} (${entry.year})`} />
                 </div>
               );
             })

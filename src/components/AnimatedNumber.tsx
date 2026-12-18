@@ -47,6 +47,7 @@ export const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
       // Ease out cubic
       const eased = 1 - Math.pow(1 - t, 3);
       const current = startVal + delta * eased;
+      prevRef.current = current;
       setDisplay(current);
       if (t < 1) {
         rafId = window.requestAnimationFrame(tick);
@@ -59,7 +60,6 @@ export const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
     rafId = window.requestAnimationFrame(tick);
     return () => {
       window.cancelAnimationFrame(rafId);
-      prevRef.current = value;
     };
   }, [value, durationMs]);
 

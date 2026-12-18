@@ -6,10 +6,6 @@
   min-height: 100vh;
 }
 
-.app-shell.has-audition {
-  padding-bottom: var(--audition-h);
-}
-
 .skip-link {
   position: absolute;
   left: -9999px;
@@ -543,10 +539,6 @@
   max-width: 380px;
 }
 
-.app-shell.has-audition .toast-stack {
-  bottom: calc(var(--space-5) + var(--audition-h));
-}
-
 .toast {
   background: var(--ink-primary);
   color: var(--ink-inverse);
@@ -707,10 +699,7 @@
     font-weight: 600;
   }
   .app-shell {
-    padding-bottom: 62px;
-  }
-  .app-shell.has-audition {
-    padding-bottom: calc(62px + var(--audition-h));
+    padding-bottom: calc(62px + env(safe-area-inset-bottom, 0px));
   }
   .main-content {
     padding: var(--space-5) var(--space-4) var(--space-10);
@@ -727,10 +716,7 @@
   .toast-stack {
     left: var(--space-3);
     right: var(--space-3);
-    bottom: 74px;
-  }
-  .app-shell.has-audition .toast-stack {
-    bottom: calc(74px + var(--audition-h));
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
   }
 }
 

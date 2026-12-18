@@ -1,4 +1,4 @@
-export type DataMode = 'demo' | 'export' | 'live';
+export type DataMode = 'empty' | 'export' | 'live';
 export type UxMode = 'guided' | 'power';
 export type ThemeMode = 'paper' | 'tape';
 export type ContentFilter = 'all' | 'music' | 'podcast';
@@ -126,6 +126,7 @@ export interface Playlist {
   snapshotId: string;
   coverDataUrl?: string;
   items: PlaylistItem[];
+  itemsPending?: boolean;
   spotifyUrl: string;
 }
 
@@ -172,6 +173,8 @@ export interface DryRunPlan {
 }
 
 export interface LibrarySnapshot {
+  // Track metadata from listening history and playlists does not imply a like.
+  catalogTracks?: Track[];
   likedTracks: Track[];
   playlists: Playlist[];
   followedShows: Show[];
@@ -180,7 +183,15 @@ export interface LibrarySnapshot {
   savedAlbums: Album[];
 }
 
+export interface LiveUndo {
+  removedUris: string[];
+  created: string[];
+  orders: { id: string; before: string[]; after: string[] }[];
+}
+
 export interface ActionRecord {
+  scope?: string;
+  liveUndo?: LiveUndo;
   id: string;
   timestamp: string;
   title: string;
@@ -245,17 +256,6 @@ export interface TasteCodePayload {
   sonic: [number, number, number, number, number, number];
 }
 
-export interface AuditionItem {
-  id: string;
-  uri: string;
-  title: string;
-  subtitle: string;
-  type: 'track' | 'episode';
-  durationMs: number;
-  spotifyUrl: string;
-  seed: string;
-  imageUrl?: string;
-}
 
 export interface AuthState {
   status: 'disconnected' | 'connected' | 'allowlist_blocked' | 'error';

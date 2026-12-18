@@ -1,3 +1,4 @@
+import { SpotifyLink } from '../components/SpotifyLink';
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
@@ -5,8 +6,6 @@ import {
   Headphones,
   Info,
   ListPlus,
-  Play,
-  Sparkles,
   Trash2,
   Upload,
   UserMinus,
@@ -18,6 +17,7 @@ import {
   groupBacklogByShow,
   packCommuteQueue,
   recommendPerfectFitPodcasts,
+  playlistSource,
 } from '../engines/managementEngine';
 import { SleeveArt } from '../components/SleeveArt';
 import { PodcastCharts } from '../components/charts/PodcastCharts';
@@ -26,7 +26,7 @@ import { formatDurationMs, formatMinutesHuman, formatNumber, formatRelativeDays 
 type PodcastTab = 'sweeper' | 'backlog' | 'commute' | 'shows' | 'recommend';
 
 export const PodcastsPage: React.FC = () => {
-  const {
+  const { uxMode,
     library,
     streams,
     analytics,
@@ -37,19 +37,19 @@ export const PodcastsPage: React.FC = () => {
     liveAnalyticsData,
     requestMutation,
     openEntity,
-    startAudition,
     navigate,
   } = useSoundcheck();
 
+  const sourceTracks = playlistSource(library);
   const isLiveApiOnly = dataMode === 'live' && liveAnalyticsScope === 'live_api';
   const podcastPlaysCount = analytics.podcastAnalytics.completionFunnel[0]?.count ?? 0;
   const missingResumeScope = isLiveApiOnly && liveAnalyticsData?.resumePointsAvailable === false;
   const livePodcastNote = isLiveApiOnly
     ? podcastPlaysCount > 0
-      ? 'Live mode reflects episode resume_point progress from your saved episodes and followed shows — Spotify’s Web API does not expose full podcast play history or repeat listens.'
+      ? 'Time estimates use saved episode progress. Spotify doesn’t report when or how often you listened.'
       : missingResumeScope
-        ? 'Spotify’s live API does not expose podcast play history, and this session did not receive episode resume_point progress yet. Sign out and sign in again to grant playback-position access, or upload a Spotify Export ZIP for full history.'
-        : 'Spotify’s live Web API does not provide podcast play history (/me/player/recently-played only returns music tracks). Upload a Spotify Export ZIP to track full podcast plays, minutes, and shows.'
+        ? 'Spotify’s live API does not expose podcast play history, and this session did not receive episode progress yet. Sign out and sign in again to grant playback-position access, or upload a Spotify Export ZIP for full history.'
+        : 'Spotify’s live Web API does not provide podcast play history. Upload a Spotify Export ZIP to track full podcast plays, minutes, and shows.'
     : undefined;
 
   const [tab, setTab] = useState<PodcastTab>('sweeper');
@@ -79,9 +79,9 @@ export const PodcastsPage: React.FC = () => {
         targetMinutes: commuteMinutes,
         mode: commuteMode,
         episodes: library.savedEpisodes,
-        tracks: library.likedTracks,
+        tracks: sourceTracks,
       }),
-    [commuteMinutes, commuteMode, library.savedEpisodes, library.likedTracks],
+    [commuteMinutes, commuteMode, library.savedEpisodes, sourceTracks],
   );
   const fitPodcasts = useMemo(
     () => recommendPerfectFitPodcasts(library, streams),
@@ -163,9 +163,16 @@ export const PodcastsPage: React.FC = () => {
       <header className="page-header">
         <div>
           <h1 className="page-title">Podcast Studio</h1>
-          <p className="page-subtitle">
-            Sweep finished or abandoned episodes from Your Episodes, triage backlogs by show, unfollow quiet feeds, and pack commute queues using live resume points.
-          </p>
+          {uxMode === 'guided' ? (
+            <p className="page-subtitle" data-testid="guided-hint">Start with finished episodes, or choose Commute to build a queue from the time you have left.</p>
+          ) : (
+            <div className="power-tools" data-testid="power-tools">
+              <strong>Power</strong>
+              <button type="button" className="btn btn-sm" onClick={() => { setTab('sweeper'); setBucketFilter('finished') }}>{'Finished'}</button>
+              <button type="button" className="btn btn-sm" onClick={() => { setTab('sweeper'); setBucketFilter('inProgress') }}>{'In progress'}</button>
+              <button type="button" className="btn btn-sm" onClick={() => { setTab('commute'); setCommuteMinutes(30) }}>{'30 min queue'}</button>
+            </div>
+          )}
         </div>
 
         <div className="page-actions">
@@ -188,6 +195,10 @@ export const PodcastsPage: React.FC = () => {
           </div>
         </div>
       </header>
+
+      {dataMode === 'export' && (
+        <p className="callout">This local list includes episodes and shows from your listening history. Completion is estimated. Sign in to review your saved Spotify episodes.</p>
+      )}
 
       {isLiveApiOnly && (
         <div className="callout row-between row-wrap" data-testid="live-podcast-notice">
@@ -241,11 +252,11 @@ export const PodcastsPage: React.FC = () => {
             {formatNumber(Math.max(analytics.uniqueShows, library.followedShows.length))}
           </span>
           <span className="kpi-meta">
-            {library.followedShows.length} followed · {analytics.uniqueShows} with plays
+            {library.followedShows.length} {dataMode === 'export' ? 'imported' : 'followed'} · {analytics.uniqueShows} {isLiveApiOnly ? 'with progress' : 'with plays'}
           </span>
         </div>
         <div className="kpi-tile">
-          <span className="section-label">Saved episodes</span>
+          <span className="section-label">{dataMode === 'export' ? 'Imported episodes' : 'Saved episodes'}</span>
           <span className="kpi-value">{formatNumber(library.savedEpisodes.length)}</span>
           <span className="kpi-meta">
             {buckets.finished.length} finished · {buckets.inProgress.length} in progress
@@ -402,26 +413,7 @@ export const PodcastsPage: React.FC = () => {
                     >
                       {ep.resumePoint.fullyPlayed ? '100% Done' : `${pct}%`}
                     </span>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-icon"
-                      aria-label={`Audition ${ep.name} by ${ep.showName}`}
-                      onClick={() =>
-                        startAudition({
-                          id: ep.id,
-                          uri: ep.uri,
-                          title: ep.name,
-                          subtitle: ep.showName,
-                          type: 'episode',
-                          durationMs: ep.durationMs,
-                          spotifyUrl: ep.spotifyUrl,
-                          seed: ep.showId,
-                          imageUrl: artUrl,
-                        })
-                      }
-                    >
-                      <Play size={13} />
-                    </button>
+                    <SpotifyLink uri={ep.uri} title={`${ep.name} by ${ep.showName}`} />
                   </div>
                 </div>
               );
@@ -495,7 +487,7 @@ export const PodcastsPage: React.FC = () => {
             <div>
               <h2 className="card-title">Commute Duration Packer</h2>
               <p className="card-subtitle">
-                Uses your live <code>resume_point</code> so partially played episodes count only their remaining minutes.
+                Partly played episodes count only the time you have left.
               </p>
             </div>
             <button
@@ -700,27 +692,7 @@ export const PodcastsPage: React.FC = () => {
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-podcast"
-                    aria-label={`Audition ${rec.item.name} by ${rec.item.showName}`}
-                    onClick={() =>
-                      startAudition({
-                        id: rec.item.id,
-                        uri: rec.item.uri,
-                        title: rec.item.name,
-                        subtitle: rec.item.showName,
-                        type: 'episode',
-                        durationMs: rec.item.durationMs,
-                        spotifyUrl: rec.item.spotifyUrl,
-                        seed: rec.item.showId,
-                        imageUrl: artUrl,
-                      })
-                    }
-                  >
-                    <Sparkles size={13} />
-                    Audition
-                  </button>
+                  <SpotifyLink uri={rec.item.uri} title={`${rec.item.name} by ${rec.item.showName}`} />
                 </div>
               );
             })}

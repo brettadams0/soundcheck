@@ -4,6 +4,7 @@ import type {
   Episode,
   LibrarySnapshot,
   LiveAnalyticsData,
+  LiveUndo,
   LiveRecentPlay,
   LiveSyncProgress,
   LiveTopRange,
@@ -97,6 +98,46 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     savedAlbums: [],
   };
   private cachedAccountId = '';
+  private profileId = '';
+  private journal?: LiveUndo;
+
+  beginChanges() {
+    this.journal = { removedUris: [], created: [], orders: [] };
+    return this.journal;
+  }
+
+  endChanges() {
+    this.journal = undefined;
+  }
+
+  // Only restore what this action changed. Never roll back an entire live account.
+  async undoChanges(change: LiveUndo) {
+    for (const order of change.orders) {
+      const current = await this.readPlaylistItems(order.id);
+      if (current.length !== order.after.length || current.some((item, i) => item.uri !== order.after[i])) {
+        throw new Error('This playlist changed since the edit. Refresh and review its order before making changes.');
+      }
+      await this.replacePlaylistItems(order.id, order.before);
+    }
+    for (const id of change.created) await this.deletePlaylist(id);
+    if (change.removedUris.length) await this.saveUnifiedLibraryUris(change.removedUris);
+  }
+
+  private async prepareOrder(id: string) {
+    if (!this.journal || this.journal.created.includes(id)) return;
+    const cached = this.cachedSnapshot.playlists.find(p => p.id === id);
+    if (!cached || cached.readOnly) throw new Error('This playlist is read-only. Clone it first.');
+    if (cached.itemsPending) throw new Error('Load the full playlist before editing.');
+    const before = cached.items.map(item => item.uri);
+    const current = await this.readPlaylistItems(id);
+    if (current.some(item => item.isLocal || item.track?.isAvailable === false)) {
+      throw new Error('This playlist includes local or unavailable files that Spotify cannot restore. Edit a clean copy instead.');
+    }
+    if (before.length !== current.length || current.some((item, i) => item.uri !== before[i])) {
+      throw new Error('Playlist changed. Refresh and preview again.');
+    }
+    return { id, before, after: [...before] };
+  }
 
   constructor(
     accessToken: string,
@@ -180,13 +221,19 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       }
       if (attempt < 3) {
         const retrySec = Number(resp.headers.get('Retry-After') || '1');
-        const waitMs = Math.min(5000, Math.max(250, retrySec * 1000));
+        if (retrySec > 30) throw new SpotifyApiError('Spotify rate limit. Try again in ' + retrySec + ' seconds.', 429, 'RATE_LIMIT');
+        const waitMs = Math.max(250, retrySec * 1000);
         await new Promise((r) => setTimeout(r, waitMs));
         return this.request<T>(path, init, attempt + 1, retriedAuth);
       }
       throw new SpotifyApiError('Spotify rate limit persisted after 3 retries.', 429, 'RATE_LIMIT');
     }
 
+    // A failed append or reorder may have already reached Spotify. Never replay it blindly.
+    if (resp.status >= 500 && attempt < 2 && (!init.method || init.method === 'GET')) {
+      await new Promise(resolve => setTimeout(resolve, 300 * 2 ** attempt));
+      return this.request<T>(path, init, attempt + 1, retriedAuth);
+    }
     if (!resp.ok) {
       const txt = await resp.text();
       throw new SpotifyApiError(`Spotify API error ${resp.status}: ${txt.slice(0, 180)}`, resp.status, 'HTTP_ERROR');
@@ -293,6 +340,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     const accountId = String(data.account_id ?? data.id ?? 'spotify_user');
     const images = Array.isArray(data.images) ? (data.images as { url?: string }[]) : [];
     this.cachedAccountId = accountId;
+    this.profileId = String(data.id ?? '');
     return {
       accountId,
       displayName: String(data.display_name ?? accountId),
@@ -310,7 +358,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       const page: { items?: { added_at?: string; track?: Record<string, unknown> }[]; next?: string | null } =
         await this.request(nextPath);
       for (const row of page.items ?? []) {
-        if (row.track) out.push(this.mapTrack(row.track, row.added_at));
+        if (row.track && (row.track.uri || row.track.id)) out.push(this.mapTrack(row.track, row.added_at));
       }
       onProgress?.(out.length);
       nextPath = page.next ?? null;
@@ -331,7 +379,8 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
   public async removeTracks(uris: string[]): Promise<void> {
     for (const batch of chunkArray(uris, UNIFIED_LIBRARY_CHUNK)) {
       const qs = encodeURIComponent(batch.join(','));
-      await this.request(`/me/library?uris=${qs}`, { method: 'DELETE' });
+      await this.request('/me/library?uris=' + qs, { method: 'DELETE' });
+      this.journal?.removedUris.push(...batch);
     }
   }
 
@@ -356,13 +405,14 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
         const owner = (raw.owner as Record<string, unknown> | undefined) ?? {};
         const ownerId = String(owner.account_id ?? owner.id ?? '');
         const collaborative = Boolean(raw.collaborative);
-        const readOnly = Boolean(this.cachedAccountId && ownerId !== this.cachedAccountId && !collaborative);
+        const readOnly = !ownerId || (ownerId !== this.cachedAccountId && ownerId !== this.profileId);
         const images = Array.isArray(raw.images) ? (raw.images as { url?: string }[]) : [];
         // Defensive playlist.items ?? playlist.tracks check
-        const container = (raw.items ?? raw.tracks) as { items?: RawSpotifyPlaylistEntry[] } | undefined;
-        const inlineItems = Array.isArray(container?.items)
-          ? this.mapPlaylistEntries(container.items)
-          : [];
+        const container = (raw.items ?? raw.tracks) as { total?: number; next?: string; items?: RawSpotifyPlaylistEntry[] } | undefined;
+        const rows = container?.items;
+        const complete = Array.isArray(rows) && !container?.next && (container?.total ?? rows.length) === rows.length
+          && rows.every(row => (row?.item ?? row?.track)?.uri);
+        const inlineItems = complete ? this.mapPlaylistEntries(rows) : [];
 
         out.push({
           id,
@@ -377,13 +427,23 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
           snapshotId: String(raw.snapshot_id ?? ''),
           coverDataUrl: images[0]?.url,
           items: inlineItems,
+          itemsPending: !complete && container?.total !== 0,
           spotifyUrl: `https://open.spotify.com/playlist/${id}`,
         });
       }
       onProgress?.(out.length);
       nextPath = page.next ?? null;
     }
-    this.cachedSnapshot.playlists = out;
+    // A refresh may reuse hydrated items only for unchanged, known snapshots.
+    const previous = new Map(this.cachedSnapshot.playlists.map(pl => [pl.id, pl]));
+    for (const pl of out) {
+      const old = previous.get(pl.id);
+      if (old && pl.snapshotId && old.snapshotId === pl.snapshotId && pl.itemsPending && !old.itemsPending) {
+        pl.items = old.items;
+        pl.itemsPending = false;
+      }
+    }
+    this.cachedSnapshot.playlists = out.map(pl => ({ ...pl }));
     return out;
   }
 
@@ -421,18 +481,29 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
 
   // 2026 active endpoint: GET /v1/playlists/{id}/items?additional_types=track,episode
   public async getPlaylistItems(playlistId: string): Promise<PlaylistItem[]> {
+    const items = await this.readPlaylistItems(playlistId);
+    const cached = this.cachedSnapshot.playlists.find(p => p.id === playlistId);
+    if (cached) {
+      cached.items = items;
+      cached.itemsPending = false;
+    }
+    return items;
+  }
+
+  // Validation reads must never change the baseline used to build the preview.
+  private async readPlaylistItems(playlistId: string): Promise<PlaylistItem[]> {
     const collected: PlaylistItem[] = [];
-    let nextPath: string | null = `/playlists/${encodeURIComponent(playlistId)}/items?additional_types=track,episode&limit=100`;
-    while (nextPath && collected.length < 1000) {
+    let nextPath: string | null = `/playlists/${encodeURIComponent(playlistId)}/items?additional_types=track,episode&limit=50`;
+    while (nextPath) {
       const page: { items?: RawSpotifyPlaylistEntry[]; next?: string | null } =
         await this.request(nextPath);
-      collected.push(...this.mapPlaylistEntries(page.items ?? []));
+      const rows = page.items ?? [];
+      if (rows.some(row => !(row?.item ?? row?.track)?.uri)) {
+        throw new Error('Spotify hid unavailable playlist entries. Editing is disabled to protect the original order.');
+      }
+      const offset = collected.length;
+      collected.push(...this.mapPlaylistEntries(rows).map((item, index) => ({ ...item, uid: 'live_' + item.uri + '_' + (offset + index) })));
       nextPath = page.next ?? null;
-    }
-    // Keep cached snapshot synchronized for accurate undo diffs
-    const cachedPl = this.cachedSnapshot.playlists.find((p) => p.id === playlistId);
-    if (cachedPl) {
-      cachedPl.items = collected;
     }
     return collected;
   }
@@ -452,6 +523,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       }),
     });
     const id = String(created.id ?? '');
+    this.journal?.created.push(id);
     return {
       id,
       uri: String(created.uri ?? `spotify:playlist:${id}`),
@@ -484,34 +556,35 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
 
   // 2026 active endpoint: POST /v1/playlists/{id}/items
   public async addPlaylistItems(playlistId: string, uris: string[], position?: number): Promise<void> {
-    const safeUris = uris.filter((u) => !u.startsWith('spotify:local:'));
-    for (const batch of chunkArray(safeUris, 100)) {
-      await this.request(`/playlists/${encodeURIComponent(playlistId)}/items`, {
-        method: 'POST',
-        body: JSON.stringify({
-          uris: batch,
-          ...(typeof position === 'number' ? { position } : {}),
-        }),
+    const order = await this.prepareOrder(playlistId);
+    await this.appendBatches(playlistId, uris, position, order);
+  }
+
+  private async appendBatches(id: string, uris: string[], position?: number, order?: LiveUndo['orders'][number]) {
+    if (uris.some(uri => uri.startsWith('spotify:local:'))) throw new Error('Spotify cannot add local files.');
+    for (const batch of chunkArray(uris, 100)) {
+      await this.request('/playlists/' + encodeURIComponent(id) + '/items', {
+        method: 'POST', body: JSON.stringify({ uris: batch, position }),
       });
+      if (order) {
+        order.after.splice(position ?? order.after.length, 0, ...batch);
+        if (!this.journal?.orders.includes(order)) this.journal?.orders.push(order);
+      }
+      if (position !== undefined) position += batch.length;
     }
   }
 
-  // 2026 active endpoint: DELETE /v1/playlists/{id}/items
-  public async removePlaylistItems(
-    playlistId: string,
-    uris: string[],
-    positions?: number[],
-  ): Promise<void> {
-    const items =
-      positions && positions.length > 0
-        ? uris.map((uri, i) => ({ uri, positions: [positions[i]!] }))
-        : uris.map((uri) => ({ uri }));
-    for (const batch of chunkArray(items, 100)) {
-      await this.request(`/playlists/${encodeURIComponent(playlistId)}/items`, {
-        method: 'DELETE',
-        body: JSON.stringify({ items: batch }),
-      });
+  public async removePlaylistItems(id: string, uris: string[], positions?: number[]): Promise<void> {
+    // URI-only deletes can erase the first copy too. Write the exact retained sequence.
+    const playlist = this.cachedSnapshot.playlists.find(p => p.id === id);
+    if (!playlist || playlist.readOnly) throw new Error('Select an editable playlist.');
+    if (positions && (positions.length !== uris.length || positions.some((p, i) => playlist.items[p]?.uri !== uris[i]))) {
+      throw new Error('Playlist changed. Preview again.');
     }
+    const indices = new Set(positions);
+    const removed = new Set(uris);
+    const retained = playlist.items.filter((item, i) => positions ? !indices.has(i) : !removed.has(item.uri));
+    await this.replacePlaylistItems(id, retained.map(item => item.uri));
   }
 
   // 2026 active endpoint: PUT /v1/playlists/{id}/items
@@ -521,6 +594,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     insertBefore: number,
     rangeLength = 1,
   ): Promise<void> {
+    const order = await this.prepareOrder(playlistId);
     await this.request(`/playlists/${encodeURIComponent(playlistId)}/items`, {
       method: 'PUT',
       body: JSON.stringify({
@@ -529,23 +603,31 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
         range_length: rangeLength,
       }),
     });
+    if (order) {
+      const moved = order.after.splice(rangeStart, rangeLength);
+      order.after.splice(insertBefore > rangeStart ? insertBefore - rangeLength : insertBefore, 0, ...moved);
+      this.journal?.orders.push(order);
+    }
   }
 
-  // 2026 active endpoint: PUT /v1/playlists/{id}/items
   public async replacePlaylistItems(playlistId: string, uris: string[]): Promise<void> {
-    const safeUris = uris.filter((u) => !u.startsWith('spotify:local:'));
-    const first = safeUris.slice(0, 100);
+    if (uris.some(uri => uri.startsWith('spotify:local:'))) throw new Error('Spotify cannot restore local files.');
+    const order = await this.prepareOrder(playlistId);
+    const first = uris.slice(0, 100);
     await this.request(`/playlists/${encodeURIComponent(playlistId)}/items`, {
       method: 'PUT',
       body: JSON.stringify({ uris: first }),
     });
-    if (safeUris.length > 100) {
-      await this.addPlaylistItems(playlistId, safeUris.slice(100));
+    if (order) {
+      order.after = first;
+      this.journal?.orders.push(order);
     }
+    await this.appendBatches(playlistId, uris.slice(100), undefined, order);
   }
 
   public async clonePlaylist(playlistId: string, newName: string): Promise<Playlist> {
     const items = await this.getPlaylistItems(playlistId);
+    if (items.some(i => i.isLocal)) throw new Error('Spotify cannot copy local files.');
     const created = await this.createPlaylist({
       name: newName,
       description: 'Cloned in Soundcheck',
@@ -562,6 +644,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
   public async deletePlaylist(playlistId: string): Promise<void> {
     const uri = playlistId.startsWith('spotify:playlist:') ? playlistId : `spotify:playlist:${playlistId}`;
     await this.request(`/me/library?uris=${encodeURIComponent(uri)}`, { method: 'DELETE' });
+    this.journal?.removedUris.push(uri);
   }
 
   public async uploadPlaylistCover(playlistId: string, jpegDataUrl: string): Promise<void> {
@@ -616,7 +699,8 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
 
   public async removeSavedAlbums(uris: string[]): Promise<void> {
     for (const batch of chunkArray(uris, UNIFIED_LIBRARY_CHUNK)) {
-      await this.request(`/me/library?uris=${encodeURIComponent(batch.join(','))}`, { method: 'DELETE' });
+      await this.request('/me/library?uris=' + encodeURIComponent(batch.join(',')), { method: 'DELETE' });
+      this.journal?.removedUris.push(...batch);
     }
   }
 
@@ -639,7 +723,8 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
 
   public async unfollowArtists(uris: string[]): Promise<void> {
     for (const batch of chunkArray(uris, UNIFIED_LIBRARY_CHUNK)) {
-      await this.request(`/me/library?uris=${encodeURIComponent(batch.join(','))}`, { method: 'DELETE' });
+      await this.request('/me/library?uris=' + encodeURIComponent(batch.join(',')), { method: 'DELETE' });
+      this.journal?.removedUris.push(...batch);
     }
   }
 
@@ -680,7 +765,8 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
 
   public async unfollowShows(uris: string[]): Promise<void> {
     for (const batch of chunkArray(uris, UNIFIED_LIBRARY_CHUNK)) {
-      await this.request(`/me/library?uris=${encodeURIComponent(batch.join(','))}`, { method: 'DELETE' });
+      await this.request('/me/library?uris=' + encodeURIComponent(batch.join(',')), { method: 'DELETE' });
+      this.journal?.removedUris.push(...batch);
     }
   }
 
@@ -704,7 +790,8 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
 
   public async removeSavedEpisodes(uris: string[]): Promise<void> {
     for (const batch of chunkArray(uris, UNIFIED_LIBRARY_CHUNK)) {
-      await this.request(`/me/library?uris=${encodeURIComponent(batch.join(','))}`, { method: 'DELETE' });
+      await this.request('/me/library?uris=' + encodeURIComponent(batch.join(',')), { method: 'DELETE' });
+      this.journal?.removedUris.push(...batch);
     }
   }
 

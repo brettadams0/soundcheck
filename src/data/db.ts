@@ -33,7 +33,11 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_KV);
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error ?? new Error('Failed to open soundcheckDB'));
   });
 }
@@ -46,6 +50,7 @@ async function kvGet<T>(key: string): Promise<T | null> {
     const db = await openDb();
     return await new Promise<T | null>((resolve, reject) => {
       const tx = db.transaction(STORE_KV, 'readonly');
+      db.close();
       const req = tx.objectStore(STORE_KV).get(key);
       req.onsuccess = () => resolve((req.result as T | undefined) ?? null);
       req.onerror = () => reject(req.error);
@@ -62,6 +67,7 @@ async function kvSet<T>(key: string, value: T): Promise<void> {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_KV, 'readwrite');
+      db.close();
       tx.objectStore(STORE_KV).put(value, key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -78,6 +84,7 @@ async function kvDelete(key: string): Promise<void> {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_KV, 'readwrite');
+      db.close();
       tx.objectStore(STORE_KV).delete(key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
