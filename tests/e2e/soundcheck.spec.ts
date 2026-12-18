@@ -129,6 +129,7 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await expect(page.getByRole('heading', { name: 'Music & Playlist Workbench' })).toBeVisible();
 
     // Select Read-Only Spotify Editorial playlist and verify Read-Only callout + Clone
+    if (page.viewportSize()!.width <= 1140) await page.locator('.mobile-shelf-toggle').click();
     await page.getByTestId('playlist-item-pl_editorial_ro').click();
     await expect(page.getByText(/Read-Only Playlist:/i)).toBeVisible();
     await page.getByTestId('clone-playlist-btn').click();
@@ -475,7 +476,7 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await page.goto('?code=oauth_code_123&state=pkce_state_ok#/');
 
     await expect(page.getByTestId('data-mode-pill')).toContainText('Brett Live', { timeout: 10_000 });
-    await expect(page.getByText('Live OAuth Track').first()).toBeVisible();
+    await expect(page.getByText('Live OAuth Track', { exact: true })).toBeVisible();
     expect(errors).toEqual([]);
 
     // Sign out cleanly
@@ -550,6 +551,7 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     // Workbench: create a virtual folder via Enter, assign active playlist, filter by it
     await page.goto('#/workbench');
     const folderInput = page.getByLabel('New virtual folder name');
+    if (page.viewportSize()!.width <= 1140) await page.locator('.mobile-shelf-toggle').click();
     await folderInput.fill('Weekend Vinyl');
     await folderInput.press('Enter');
     const assignChip = page.getByRole('button', { name: /\+ Weekend Vinyl/i });

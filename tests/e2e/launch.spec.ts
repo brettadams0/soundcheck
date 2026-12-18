@@ -182,3 +182,71 @@ test('practice Workbench previews rules, merge, split and bridge on both layouts
   await id('wb-tab-bridge').click();
   await preview(page.getByRole('button', { name: 'Save Sonic Bridge Playlist' }));
 });
+
+test('filters playlists, previews one repeat and checks the calendar by keyboard', async ({ page }) => {
+  const id = (s: string) => page.getByTestId(s);
+  await page.goto('#/');
+  await id('try-library').click();
+  await id('data-mode-pill').waitFor();
+  await id('featured-record').press('Enter');
+  await expect(id('entity-detail-drawer')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.goto('#/workbench');
+  if (page.viewportSize()!.width <= 1140) await page.locator('.mobile-shelf-toggle').click();
+  await page.getByLabel('Search playlists').fill('Late Night Vinyl');
+  await expect(page.locator('[data-testid^="playlist-item-"]')).toHaveCount(1);
+  await id('wb-tab-curator').press('ArrowRight');
+  await expect(id('wb-tab-cleanup')).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Clear selection', exact: true }).click();
+  await expect(id('dedupe-remove-btn')).toBeDisabled();
+  await page.locator('.review-choices input').first().check();
+  await id('dedupe-remove-btn').click();
+  await expect(id('dry-run-modal').locator('.diff-item')).toHaveCount(1);
+  await id('dry-run-cancel').click();
+  await page.goto('#/analytics');
+  const days = page.locator('svg[aria-label*="activity calendar"] rect');
+  await days.last().focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(days.nth(356)).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(days.first()).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(days.last()).toBeFocused();
+});
+
+test('reviews individual episodes and exports every card format', async ({ page }) => {
+  test.setTimeout(60000);
+  const id = (s: string) => page.getByTestId(s);
+  await page.goto('#/');
+  await id('try-library').click();
+  await id('wizard-launch-sweep-podcasts').click();
+  await id('wizard-next-btn').click();
+  await page.getByText('Clear selection').click();
+  await expect(id('wizard-next-btn')).toBeDisabled();
+  await id('guided-wizard-modal').getByRole('checkbox').first().check();
+  await id('wizard-next-btn').click();
+  await id('wizard-finish-btn').click();
+  await expect(id('dry-run-modal').locator('.diff-item')).toHaveCount(1);
+  await id('dry-run-cancel').click();
+  await page.goto('#/share');
+  for (const template of ['receipt', 'vinyl', 'grid', 'iceberg', 'festival']) {
+    await id('share-tpl-' + template).click();
+    for (const ratio of ['9:16', '1:1', '4:5']) {
+      await page.getByRole('button', { name: ratio, exact: true }).click();
+      const clipped = await id('share-preview-svg').evaluate(el => {
+        const svg = el.querySelector('svg')!;
+        const bounds = svg.getBoundingClientRect();
+        return [...svg.querySelectorAll('text')].some(t => {
+          const r = t.getBoundingClientRect();
+          return r.left < bounds.left - 1 || r.right > bounds.right + 1 || r.bottom > bounds.bottom + 1;
+        });
+      });
+      expect(clipped, template + ratio).toBe(false);
+    }
+    for (const format of ['png', 'svg']) {
+      const [download] = await Promise.all([page.waitForEvent('download'), id('export-' + format + '-btn').click()]);
+      expect(await download.failure()).toBeNull();
+      expect(download.suggestedFilename()).toContain('.' + format);
+    }
+  }
+});

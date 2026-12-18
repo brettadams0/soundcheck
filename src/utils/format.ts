@@ -31,7 +31,7 @@ export function formatShortDate(iso: string): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-export function formatRelativeDays(iso: string, now = new Date('2026-12-15T18:00:00Z')): string {
+export function formatRelativeDays(iso: string, now = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'Unknown';
   const diffDays = Math.max(0, Math.floor((now.getTime() - d.getTime()) / 86_400_000));

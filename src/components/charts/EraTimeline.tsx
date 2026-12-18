@@ -10,7 +10,7 @@ interface EraTimelineProps {
 export const EraTimeline: React.FC<EraTimelineProps> = ({ decades, listeningAge }) => {
   const maxPct = Math.max(10, ...decades.map((d) => d.sharePct));
 
-  const ageCaption = 'This score imagines you were 19 when the music you play most was released. It uses listening time to weight each year. Missing release years are estimated.';
+  const ageCaption = 'This score imagines you were 19 when the music you play most was released. It uses listening time to weight each year. Missing years are excluded.';
 
   return (
     <div className="stack-md">
@@ -18,7 +18,7 @@ export const EraTimeline: React.FC<EraTimelineProps> = ({ decades, listeningAge 
         <div>
           <div className="section-label">Estimated Listening Age</div>
           <div className="kpi-value" style={{ marginTop: 4 }}>
-            <AnimatedNumber value={listeningAge} format={(n) => `${Math.round(n)} yrs`} />
+            {!listeningAge ? 'Unavailable' : <AnimatedNumber value={listeningAge} format={(n) => `${Math.round(n)} yrs`} />}
           </div>
         </div>
         <span className="badge badge-brass">Weighted by Release Era</span>
@@ -27,7 +27,7 @@ export const EraTimeline: React.FC<EraTimelineProps> = ({ decades, listeningAge 
       <div className="stack-sm" data-testid="analytics-decades-list">
         {decades.map((d) => (
           <div key={d.decade} className="row" style={{ gap: 10 }}>
-            <span className="font-mono text-xs" style={{ width: 44, flexShrink: 0 }}>{d.decade}</span>
+            <span className="font-mono text-xs" style={{ width: 54, flexShrink: 0 }}>{d.decade}</span>
             <div className="progress-track flex-1" style={{ height: 10 }}>
               <div
                 className="progress-fill brass"

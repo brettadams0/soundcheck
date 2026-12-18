@@ -131,7 +131,7 @@ h2[id], #story, details, [data-testid=purge-vault-btn] { scroll-margin-top: 110p
 
   .record-label { animation: cue 1.25s var(--ease-out) }
   .studio-hero .record { transition: rotate .8s var(--ease-out); transform-origin: 50% 0 }
-  .studio-hero:hover .record { rotate: 24deg }
+  .studio-hero .record:is(:hover,:focus-visible) .record-label { rotate: 110deg }
   .kpi-tile, .power-tools, [data-testid=guided-hint] { animation: reveal .32s var(--ease-out) backwards }
   .kpi-tile:nth-child(2) { animation-delay: 45ms }
   .kpi-tile:nth-child(3) { animation-delay: 90ms }
@@ -308,4 +308,55 @@ h2[id], #story, details, [data-testid=purge-vault-btn] { scroll-margin-top: 110p
   .review-choices input:checked { animation: engage .22s var(--ease-out) }
   .wizard-card-icon { transition: transform .3s var(--ease-out) }
   .wizard-card:is(:hover,:focus-within) .wizard-card-icon { transform: rotate(-8deg) scale(1.09) }
+}
+
+.mobile-shelf-toggle { display: none }
+.archive-help { padding: 12px 14px; border-left: 3px solid var(--accent-brand); background: var(--bg-surface-alt) }
+.archive-help summary { cursor: pointer; font-weight: 600 }
+.archive-help ol { padding-left: 20px; margin: 12px 0 }
+.archive-help li + li { margin-top: 8px }
+.archive-help a { color: var(--accent-brand); text-decoration: underline }
+.review-choices label:has(:checked) { background: var(--accent-brand-soft); box-shadow: inset 3px 0 var(--accent-brand) }
+.review-choices label { padding-inline: 12px }
+.review-choices .badge { margin-left: auto }
+.loading-grooves { display: grid; gap: 7px; width: min(36vw, 180px) }
+.loading-grooves i { height: 7px; background: var(--border-strong); border-radius: 8px }
+.loading-grooves i:nth-child(2) { width: 82%; animation-delay: .1s }
+.loading-grooves i:last-child { width: 60%; animation-delay: .2s }
+@media (max-width: 1140px) {
+  .mobile-shelf-toggle { display: flex }
+  .grid-sidebar:not([data-tool=curator]) > aside, #playlist-shelf[data-expanded=false] { display: none }
+  .grid-sidebar { gap: 12px }
+  .mobile-playlist { display: grid; gap: 6px; min-width: 0 }
+  .mobile-playlist select { width: 100%; min-width: 0 }
+  #workbench-panel { scroll-margin-top: 120px }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .loading-grooves i { transform-origin: left; animation: groove 1s ease-in-out infinite alternate }
+  @keyframes groove { from { opacity: .4; transform: scaleX(.68) } }
+  .chart-interactive-wedge { transform-origin: center; animation: spin-up .56s var(--ease-out) backwards }
+  @keyframes spin-up { from { opacity: 0; transform: rotate(-10deg) scale(.88) } }
+  .progress-fill { transform-origin: left; animation: nav-cue .5s var(--ease-out) backwards }
+  .review-choices label { transition: background .18s, box-shadow .18s }
+  .btn:active:not(:disabled), .tab-btn:active { scale: .97 }
+  .btn, .tab-btn { transition: scale .15s var(--ease-out), background-color .18s, color .18s, box-shadow .18s }
+  button.record:is(:hover,:focus-visible) .record-caption { transform: translateY(0) }
+  .studio-hero .record-label { transition: rotate .86s var(--ease-out) }
+}
+
+button.record { z-index: 0; padding: 0; cursor: pointer }
+button.record:focus-visible { outline: 3px solid #9de7ce; outline-offset: -8px }
+.studio-hero .btn { position: relative }
+.record-caption {
+  position: absolute; top: calc(50% + 38px); max-width: 80%; padding: 5px 12px;
+  background: #fce5bd; color: #181614; border-radius: 3px; opacity: 0;
+  font: 600 .87rem var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: 0 3px 8px #0005;
+}
+button.record:is(:hover,:focus-visible) .record-caption { opacity: 1 }
+@media (prefers-reduced-motion: no-preference) {
+  .record-caption { transform: translateY(6px); transition: opacity .18s, transform .28s var(--ease-out) }
+}
+@media (max-width: 700px) {
+  .record-caption { display: none }
 }

@@ -27,7 +27,8 @@ const RouteLoadingFallback: React.FC = () => (
       <span />
       <span />
     </span>
-    <span>Loading view…</span>
+    <span>Loading Soundcheck…</span>
+    <span className="loading-grooves" aria-hidden="true"><i /><i /><i /></span>
   </div>
 );
 

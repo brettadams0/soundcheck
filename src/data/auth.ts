@@ -194,6 +194,8 @@ export function clearStoredAuth(): void {
 /**
  * Exchanges a stored PKCE refresh_token for a fresh access_token (rotating refresh_token when Spotify sends one).
  */
+export class ExpiredGrantError extends Error {}
+
 export async function refreshAccessToken(
   refreshToken: string,
   clientId: string,
@@ -219,8 +221,10 @@ export async function refreshAccessToken(
   });
 
   if (!resp.ok) {
-    const txt = await resp.text();
-    throw new Error(`Spotify token refresh failed (HTTP ${resp.status}): ${txt.slice(0, 140)}`);
+    if (resp.status === 400 || resp.status === 401) {
+      throw new ExpiredGrantError('Your Spotify session expired. Sign in again.');
+    }
+    throw new Error(`Spotify could not renew your session (HTTP ${resp.status}). Retry when connected.`);
   }
 
   const json = (await resp.json()) as {
@@ -235,7 +239,6 @@ export async function refreshAccessToken(
     expiresAt: Date.now() + (json.expires_in || 3600) * 1000,
     clientId: cleanClient,
   };
-  saveTokenBundle(bundle);
   return bundle;
 }
 
@@ -266,7 +269,7 @@ export async function handleOAuthCallbackIfPresent(
       errorMessage:
         error === 'access_denied'
           ? 'Spotify sign-in was cancelled.'
-          : `Spotify authorization returned: ${error}`,
+          : 'Spotify did not complete authorization. Try again.',
     };
   }
 
@@ -308,11 +311,10 @@ export async function handleOAuthCallbackIfPresent(
     });
 
     if (!resp.ok) {
-      const txt = await resp.text();
       return {
         status: 'error',
         clientId,
-        errorMessage: `Token exchange failed (HTTP ${resp.status}): ${txt.slice(0, 140)}`,
+        errorMessage: `Spotify sign-in failed (HTTP ${resp.status}). Try again.`,
       };
     }
 

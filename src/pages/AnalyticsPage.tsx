@@ -96,7 +96,7 @@ export const AnalyticsPage: React.FC = () => {
     ? [
         { key: '30d', label: '4 weeks' },
         { key: '6m', label: '6 months' },
-        { key: 'all', label: 'All time' },
+        { key: 'all', label: 'About a year' },
       ]
     : [
         { key: '30d', label: '30d' },
@@ -113,7 +113,9 @@ export const AnalyticsPage: React.FC = () => {
   const handleSaveTopAsPlaylist = () => {
     const uriItems = savableRankingUris;
     if (uriItems.length === 0) return;
-    const plName = `Top ${rankingTab === 'episodes' ? 'Episodes' : 'Tracks'} (${dateRange.toUpperCase()})`;
+    const period = isLiveApiOnly && rankingTab === 'episodes' ? 'Episode progress'
+      : rangeOptions.find(option => option.key === dateRange)?.label ?? dateRange;
+    const plName = `Top ${rankingTab === 'episodes' ? 'Episodes' : 'Tracks'} (${period})`;
     requestMutation(
       {
         title: `Save "${plName}"`,
@@ -124,14 +126,16 @@ export const AnalyticsPage: React.FC = () => {
         diffs: uriItems.slice(0, 20).map((r) => ({
           op: 'add',
           label: `${r.name} — ${r.subtitle}`,
-          detail: `${Math.round(r.minutes)} min · ${r.streams} plays`,
+          detail: isLiveApiOnly
+            ? rankingTab === 'episodes' ? `Approx. ${r.minutes} min of progress` : 'Spotify ranking'
+            : `${Math.round(r.minutes)} min · ${r.streams} plays`,
           uri: r.uri,
         })),
       },
       async (backend) => {
         const pl = await backend.createPlaylist({
           name: plName,
-          description: `Generated from Soundcheck Analytics (${dateRange}).`,
+          description: `Generated from Soundcheck Analytics (${period}).`,
         });
         await backend.addPlaylistItems(
           pl.id,
@@ -170,7 +174,7 @@ export const AnalyticsPage: React.FC = () => {
         <div>
           <h1 className="page-title">Listening Analytics</h1>
           {uxMode === 'guided' ? (
-            <p className="page-subtitle" data-testid="guided-hint">Choose a time range, then open a track, artist or show to see your listening history.</p>
+            <p className="page-subtitle" data-testid="guided-hint">{isLiveApiOnly ? 'Choose a period for your top tracks and artists. Open a row to see recent activity.' : 'Choose a time range, then open a track, artist or show to see your listening history.'}</p>
           ) : (
             <div className="power-tools" data-testid="power-tools">
               <strong>Power</strong>
@@ -219,12 +223,12 @@ export const AnalyticsPage: React.FC = () => {
             <strong className="text-sm">
               {liveAnalyticsScope === 'hybrid_export'
                 ? 'Hybrid mode: live Spotify library + full export archive'
-                : 'Live Spotify API snapshot (4 weeks, 6 months, all time + last 50 plays)'}
+                : 'Spotify rankings and recent activity'}
             </strong>
             <span className="text-xs muted">
               {liveAnalyticsScope === 'hybrid_export'
                 ? 'Using your local Extended Streaming History for exact multi-year music & podcast plays, skip rates, and calendar heatmaps.'
-                : 'Spotify ranks your favorites separately. Totals estimate time from up to 50 recent track lengths and podcast progress. Import history for actual play times, dates and skips.'}
+                : 'The period changes Spotify’s track and artist rankings only. Totals estimate time from up to 50 recent track lengths and undated episode progress. Charts use recent tracks in UTC. Import history for measured play times and skips.'}
             </span>
           </div>
           <div className="row-wrap">
@@ -308,12 +312,12 @@ export const AnalyticsPage: React.FC = () => {
               <button type="button" className="range-link" onClick={() => navigate('/data')}>Import history</button>
             </>
           ) : <>
-          <span className="section-label">Streaks &amp; completion</span>
+          <span className="section-label">Streaks &amp; skips</span>
           <span className="kpi-value">
             <AnimatedNumber value={analytics.streaks.longestDays} format={(n) => `${Math.round(n)}d max`} />
           </span>
           <span className="kpi-meta">
-            {analytics.completionRatePct}% completed · {analytics.skipRatePct}% skipped
+            {analytics.completionRatePct}% not skipped · {analytics.skipRatePct}% skipped
           </span>
           </>}
         </div>
@@ -394,7 +398,7 @@ export const AnalyticsPage: React.FC = () => {
               <div className="row min-w-0 flex-1 rank-row-main">
                 <span className="rank-num">{idx + 1}</span>
                 <span className="rank-delta-col">
-                  {item.rankDelta === null ? (
+                  {isLiveApiOnly ? null : item.rankDelta === null ? (
                     <span className="badge badge-brass">NEW</span>
                   ) : item.rankDelta > 0 ? (
                     <span className="delta-up"><ArrowUp size={11} />{item.rankDelta}</span>
@@ -431,20 +435,24 @@ export const AnalyticsPage: React.FC = () => {
                 {(rankingTab === 'tracks' || rankingTab === 'episodes') && (
                   <SpotifyLink uri={item.uri} title={`${item.name} by ${item.subtitle}`} />
                 )}
-                <div className="rank-stat-col">
+                {isLiveApiOnly && (rankingTab === 'tracks' || rankingTab === 'artists') ? (
+                  <span className="text-xs muted">{item.streams ? `${item.streams} recent` : 'Rank only'}</span>
+                ) : <div className="rank-stat-col">
                   <div className="font-mono text-sm" style={{ fontWeight: 600 }}>
                     {sortMetric === 'minutes' ? formatMinutesHuman(item.minutes) : `${item.streams}×`}
                   </div>
                   <div className="font-mono text-xs muted">
-                    {sortMetric === 'minutes' ? `${item.streams} plays` : formatMinutesHuman(item.minutes)}
+                    {sortMetric === 'minutes' ? isLiveApiOnly ? (item.kind === 'podcast' ? 'progress' : 'recent') : `${item.streams} plays` : formatMinutesHuman(item.minutes)}
                   </div>
-                </div>
+                </div>}
               </div>
             </div>
           ))}
           {activeRankings.length === 0 && (
             <p className="text-sm muted" style={{ padding: '12px 4px' }} data-testid="rankings-empty-state">
-              {isLiveApiOnly && (rankingTab === 'shows' || rankingTab === 'episodes') && contentFilter !== 'music' ? (
+              {isLiveApiOnly && (rankingTab === 'tracks' || rankingTab === 'artists') && contentFilter !== 'podcast'
+                ? 'Spotify returned no rankings for this period.'
+                : isLiveApiOnly && (rankingTab === 'shows' || rankingTab === 'episodes') && contentFilter !== 'music' ? (
                 livePodcastNote
               ) : (
                 <>
@@ -461,7 +469,7 @@ export const AnalyticsPage: React.FC = () => {
       <section className="grid-2">
         <div className="card stack-md">
           <div>
-            <h2 className="card-title">24-hour listening clock</h2>
+            <h2 className="card-title">24-hour listening clock · UTC</h2>
             <p className="card-subtitle">{analytics.chronotype.summary}</p>
           </div>
           <PolarClock
@@ -473,8 +481,8 @@ export const AnalyticsPage: React.FC = () => {
 
         <div className="card stack-md">
           <div>
-            <h2 className="card-title">Streaks, peak day &amp; devices</h2>
-            <p className="card-subtitle">When and where your listening happens</p>
+            <h2 className="card-title">{isLiveApiOnly ? 'Recent music highlights' : 'Streaks, peak day & devices'}</h2>
+            <p className="card-subtitle">{isLiveApiOnly ? 'Based on the most recent tracks Spotify returned.' : 'When and where your listening happens'}</p>
           </div>
 
           <div className="grid-2" style={{ gap: 10 }}>
@@ -498,7 +506,7 @@ export const AnalyticsPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="stack-sm" data-testid="analytics-devices-list">
+          {!isLiveApiOnly && <div className="stack-sm" data-testid="analytics-devices-list">
             <div className="section-label">Devices</div>
             {analytics.devices.map((dev) => (
               <div key={dev.platform} className="row" style={{ gap: 10 }}>
@@ -514,7 +522,7 @@ export const AnalyticsPage: React.FC = () => {
                 </span>
               </div>
             ))}
-          </div>
+          </div>}
         </div>
       </section>
 
@@ -522,7 +530,7 @@ export const AnalyticsPage: React.FC = () => {
       <section className="card stack-md">
         <div>
           <h2 className="card-title">52-week listening calendar</h2>
-          <p className="card-subtitle">Daily minutes logged over the last year</p>
+          <p className="card-subtitle">{isLiveApiOnly ? 'Recent tracks only. Blank days can be outside the sample.' : 'Daily minutes logged over the last year'}</p>
         </div>
         <ActivityHeatmap cells={analytics.heatmap} />
       </section>
@@ -620,7 +628,7 @@ export const AnalyticsPage: React.FC = () => {
         <div className="card stack-md">
           <div>
             <h2 className="card-title">Genre evolution</h2>
-            <p className="card-subtitle">Quarterly listening volume across your top 5 genres.</p>
+            <p className="card-subtitle">Quarterly time for up to five genres. Tags are inferred from metadata where possible.</p>
           </div>
           <GenreStreamgraph
             genres={analytics.discovery.topGenresList}
@@ -643,16 +651,16 @@ export const AnalyticsPage: React.FC = () => {
           <div>
             <h2 className="card-title">6-axis sonic profile</h2>
             <p className="card-subtitle">
-              Derived locally from genre taxonomy, release era, track length, and time of day.
+              Estimates from tags, release era, length and time of day. Missing traits use a neutral baseline.
             </p>
           </div>
-          <SonicRadar vector={analytics.sonicRadar} />
+          {analytics.musicMinutes ? <SonicRadar vector={analytics.sonicRadar} /> : <p>No music in this selection.</p>}
         </div>
 
         <div className="card stack-md">
           <div>
-            <h2 className="card-title">Mainstream artists and deep cuts</h2>
-            <p className="card-subtitle">Where your top artists sit from mainstream staples to deep cuts.</p>
+            <h2 className="card-title">Your artist iceberg</h2>
+            <p className="card-subtitle">From your highest-ranked artists to the rest of your top 25.</p>
           </div>
           <IcebergChart
             tiers={analytics.iceberg}
@@ -663,7 +671,7 @@ export const AnalyticsPage: React.FC = () => {
       </section>
 
       {/* Compare Two Years + On This Day Time Capsule */}
-      <EraCompareCard streams={streams} />
+      {!isLiveApiOnly && <EraCompareCard streams={streams} />}
 
       {/* Podcast Analytics */}
       <section className="stack-md" aria-labelledby="podcast-analytics-heading">

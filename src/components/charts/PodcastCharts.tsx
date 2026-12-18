@@ -12,14 +12,14 @@ export const PodcastCharts: React.FC<PodcastChartsProps> = ({ podcast, liveApiNo
   const nonEmptyBuckets = podcast.lengthHistogram.filter((b) => b.count > 0);
   const sweetSpot = [...nonEmptyBuckets].sort((a, b) => b.avgCompletionPct - a.avgCompletionPct)[0];
 
-  const backlogCaption =
+  const backlogCaption = liveApiNote ?? (
     totalPodcastPlays === 0
       ? liveApiNote ?? 'No podcast listening events logged in this window yet.'
       : podcast.weeksToClearBacklog > 6
         ? `Your queue is growing faster than your commute — sweeping finished or abandoned episodes can drop ${podcast.backlogHours} hrs into a breezy weekend list.`
         : sweetSpot
           ? `Healthy queue pace! You finish ${sweetSpot.bucket} episodes best (${sweetSpot.avgCompletionPct}% completion).`
-          : 'Podcast progress tracked from your current listening window.';
+          : 'Podcast progress tracked from your current listening window.');
 
   return (
     <div className="stack-md">
@@ -105,7 +105,7 @@ export const PodcastCharts: React.FC<PodcastChartsProps> = ({ podcast, liveApiNo
           <div className="row-wrap">
             <span className="badge badge-ok">{podcast.finishedEpisodesCount} finished</span>
             <span className="badge badge-podcast">{podcast.inProgressCount} in-progress</span>
-            <span className="badge badge-warn">{podcast.abandonedCount} abandoned</span>
+            <span className="badge badge-warn">{podcast.abandonedCount} partial</span>
           </div>
         </div>
       </div>
