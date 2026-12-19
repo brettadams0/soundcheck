@@ -87,7 +87,7 @@ export const DataPage: React.FC = () => {
         <div>
           <h1 className="page-title">Data &amp; Spotify Connection</h1>
           {uxMode === 'guided' ? (
-            <p className="page-subtitle" data-testid="guided-hint">Connect Spotify to edit playlists. Upload an export for detailed play history.</p>
+            <p className="page-subtitle" data-testid="guided-hint">Manage your Spotify connection, refresh your library and review data access.</p>
           ) : (
             <div className="power-tools" data-testid="power-tools">
               <strong>Power</strong>
@@ -160,7 +160,7 @@ export const DataPage: React.FC = () => {
               <div className="stack-sm">
                 <strong>Spotify app allowlist limit</strong>
                 <p className="text-xs">
-                  This app is in Spotify development mode, so only allowlisted accounts can sign in directly. You can upload your Spotify export ZIP next door (works for anyone) or plug in your own free Spotify Client ID below.
+                  Spotify denied access. Check that your account is allowed to use this app and that it has the required permissions. If you have your own Spotify app, you can connect its client ID below.
                 </p>
               </div>
             </div>

@@ -3,6 +3,7 @@ import { SoundcheckProvider, useSoundcheck } from './store/SoundcheckContext';
 import { AppShell } from './components/AppShell';
 import { Welcome } from './pages/Welcome';
 import { HomePage } from './pages/HomePage';
+import { SpotifyRankings } from './components/SpotifyRankings';
 
 const AnalyticsPage = lazy(() =>
   import('./pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })),
@@ -33,7 +34,8 @@ const RouteLoadingFallback: React.FC = () => (
 );
 
 const RouteView: React.FC = () => {
-  const { route, dataMode, restoring } = useSoundcheck();
+  const { route, dataMode, restoring, rankingsPreview } = useSoundcheck();
+  if (restoring && rankingsPreview) return <SpotifyRankings rankings={rankingsPreview} />;
   if (restoring) return <RouteLoadingFallback />;
   if (dataMode === 'empty' && route !== '/data') return <Welcome />;
   return (

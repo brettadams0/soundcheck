@@ -6,7 +6,6 @@ import {
   ListPlus,
   Search,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import type { ContentFilter, DateRangeKey } from '../types/domain';
@@ -43,7 +42,6 @@ export const AnalyticsPage: React.FC = () => {
     setContentFilter,
     openEntity,
     requestMutation,
-    navigate,
   } = useSoundcheck();
 
   const [rankingTab, setRankingTab] = useState<RankingTab>('tracks');
@@ -57,8 +55,8 @@ export const AnalyticsPage: React.FC = () => {
     ? livePodcastPlayCount > 0
       ? 'Podcast time comes from saved progress. Spotify does not provide listening dates or repeat plays for episodes.'
       : liveAnalyticsData?.resumePointsAvailable === false
-        ? 'Spotify’s live API does not expose podcast play history. No episode progress was returned. Sign out and sign in again to include episode resume progress, or upload a Spotify Export ZIP.'
-        : 'Spotify’s live API only returns music listening history. Upload a Spotify Export ZIP to track full podcast plays, minutes, and shows.'
+        ? 'Spotify’s live API returned no episode progress. Check your saved episodes in Podcasts.'
+        : 'Spotify’s live API provides recent music plays only. See Podcasts for your saved episodes and followed shows.'
     : undefined;
 
   const activeRankings = useMemo(() => {
@@ -228,11 +226,10 @@ export const AnalyticsPage: React.FC = () => {
             <span className="text-xs muted">
               {liveAnalyticsScope === 'hybrid_export'
                 ? 'Using your local Extended Streaming History for exact multi-year music & podcast plays, skip rates, and calendar heatmaps.'
-                : 'The period changes Spotify’s track and artist rankings only. Totals estimate time from up to 50 recent track lengths and undated episode progress. Charts use recent tracks in UTC. Import history for measured play times and skips.'}
+                : 'The period changes Spotify’s track and artist rankings only. Totals estimate time from up to 50 recent track lengths and undated episode progress. Charts use recent tracks in UTC.'}
             </span>
           </div>
-          <div className="row-wrap">
-            {hasExportVault ? (
+          {hasExportVault && (
               <div className="tabs">
                 <button
                   type="button"
@@ -249,13 +246,7 @@ export const AnalyticsPage: React.FC = () => {
                   Hybrid Archive
                 </button>
               </div>
-            ) : (
-              <button type="button" className="btn btn-sm" onClick={() => navigate('/data')}>
-                <Upload size={13} />
-                Add Export ZIP
-              </button>
-            )}
-          </div>
+          )}
         </div>
       )}
 
@@ -307,9 +298,9 @@ export const AnalyticsPage: React.FC = () => {
         <div className="kpi-tile">
           {isLiveApiOnly ? (
             <>
-              <span className="section-label">Skips and streaks</span>
-              <span className="kpi-meta">Import listening history to see skips, completion and consecutive days.</span>
-              <button type="button" className="range-link" onClick={() => navigate('/data')}>Import history</button>
+              <span className="section-label">Recent music</span>
+              <span className="kpi-value">{liveAnalyticsData?.recentlyPlayed.length ?? 0} plays</span>
+              <span className="kpi-meta">Spotify returns up to 50 recent plays per request. Skips are unavailable.</span>
             </>
           ) : <>
           <span className="section-label">Streaks &amp; skips</span>
@@ -536,7 +527,7 @@ export const AnalyticsPage: React.FC = () => {
       </section>
 
       {/* Most Skipped Yet Liked + Forgotten Obsessions */}
-      <section className="grid-2">
+      {!isLiveApiOnly && <section className="grid-2">
         <div className="card stack-md">
           <div className="row-between">
             <div>
@@ -581,9 +572,7 @@ export const AnalyticsPage: React.FC = () => {
             ))}
             {analytics.mostSkippedYetLiked.length === 0 && (
               <p className="text-sm muted">
-                {isLiveApiOnly
-                  ? 'Upload an Extended Streaming History ZIP to calculate exact per-track skip rates.'
-                  : 'No chronic skips found in Liked Songs.'}
+                No chronic skips found in Liked Songs.
               </p>
             )}
           </div>
@@ -621,7 +610,7 @@ export const AnalyticsPage: React.FC = () => {
             )}
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* Genre Streamgraph + Decade Timeline */}
       <section className="grid-2">

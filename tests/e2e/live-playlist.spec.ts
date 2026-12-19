@@ -1,4 +1,96 @@
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+
+test('Spotify rankings work during sync and older likes use save dates only', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('soundcheck_token_bundle', JSON.stringify({
+    clientId: 'fixture', accessToken: 'fixture', expiresAt: Date.now() + 3600000,
+  })));
+  let resume!: () => void;
+  const pending = new Promise<void>(resolve => { resume = resolve; });
+  const topRequests: string[] = [];
+  const writes: string[] = [];
+  await page.route('https://api.spotify.com/**', async route => {
+    const url = new URL(route.request().url());
+    if (route.request().method() !== 'GET') writes.push(route.request().method());
+    if (url.pathname === '/v1/me') return route.fulfill({ json: { id: 'test' } });
+    if (url.pathname.startsWith('/v1/me/top/')) {
+      topRequests.push(url.href);
+      const type = url.pathname.endsWith('artists') ? 'Artist' : 'Track';
+      const range = url.searchParams.get('time_range');
+      const items = range === 'medium_term' ? [] : [{
+        id: '1'.repeat(22), name: type + ' ' + range + ' ' + 'Long'.repeat(40),
+      }];
+      return route.fulfill({ json: { items } });
+    }
+    if (url.pathname === '/v1/me/tracks') {
+      await pending;
+      const items = Array.from({ length: 8 }, (_, i) => ({
+        added_at: i === 0 ? undefined : i === 1 ? '2024-01-02T00:00:00Z' : '2015-12-31T23:59:59Z',
+        track: { id: String(i).repeat(22), name: 'Saved song ' + i, album: { release_date: '1999' } },
+      }));
+      return route.fulfill({ json: { items } });
+    }
+    if (url.pathname === '/v1/me/player') return route.fulfill({ status: 204 });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto('#/');
+  const ranks = page.getByTestId('spotify-rankings');
+  try {
+    await expect(ranks).toContainText('Artist long_term');
+    await expect(page.getByTestId('live-sync-ribbon')).toBeVisible();
+    await expect(page.getByTestId('wizard-launch-deduplicate')).toHaveCount(0);
+    await ranks.getByText('6 months').click();
+    await expect(ranks).toContainText('No rankings available');
+    await ranks.getByText('4 weeks').click();
+    await expect(ranks).toContainText('Track short_term');
+    await expect(ranks.locator('a[href*="/artist/"]')).toHaveCount(1);
+    expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([]);
+  } finally {
+    resume();
+  }
+  const likes = page.getByTestId('saved-songs');
+  await expect(likes).toBeVisible();
+  await expect(ranks.getByText('4 weeks')).toHaveAttribute('aria-pressed', 'true');
+  await expect(likes.getByRole('combobox')).toHaveValue('2015');
+  await likes.getByText('Next').click();
+  await expect(likes).toContainText('Saved song 7');
+  await likes.getByRole('combobox').selectOption('Unknown date');
+  await expect(likes).toContainText('Saved song 0');
+  await likes.getByRole('combobox').selectOption('2024');
+  await expect(likes).toContainText('Saved song 1');
+  await expect(likes).not.toContainText('1999');
+  expect((await new AxeBuilder({ page }).include('[data-testid="saved-songs"]').analyze()).violations.map(v => v.id)).toEqual([]);
+  await page.getByRole('button', { name: 'Open analytics' }).click();
+  await expect(page.getByTestId('range-30d')).toHaveClass(/active/);
+  await expect(page.getByTestId('live-scope-banner')).not.toContainText('ZIP');
+  expect(topRequests).toHaveLength(6);
+  expect(new Set(topRequests).size).toBe(6);
+  expect(writes).toEqual([]);
+});
+
+test('discards the Spotify preview when library access fails and recovers on retry', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('soundcheck_token_bundle', JSON.stringify({
+    clientId: 'fixture', accessToken: 'fixture', refreshToken: 'fixture', expiresAt: Date.now() + 3600000,
+  })));
+  let fail = true;
+  await page.route('https://api.spotify.com/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/v1/me') return route.fulfill({ json: { id: 'test' } });
+    if (path === '/v1/me/top/tracks') return route.fulfill({ json: { items: [{ name: 'First preview', id: '1'.repeat(22) }] } });
+    if (path === '/v1/me/tracks' && fail) return route.fulfill({ status: 429, body: 'QUOTA_EXCEEDED' });
+    if (path === '/v1/me/player') return route.fulfill({ status: 204 });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto('#/');
+  await expect(page.getByRole('alert')).toContainText('quota');
+  await expect(page.getByTestId('spotify-rankings')).toHaveCount(0);
+  await expect(page.getByTestId('live-sync-ribbon')).toHaveCount(0);
+  fail = false;
+  await page.getByText('Retry Spotify sync').click();
+  await expect(page.getByTestId('data-mode-pill')).toBeVisible();
+  await expect(page.getByTestId('spotify-rankings')).toContainText('First preview');
+  await expect(page.getByTestId('saved-songs')).toHaveCount(0);
+});
 
 test('defers large playlists and reads every page before enabling comparison', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('soundcheck_token_bundle', JSON.stringify({

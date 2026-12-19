@@ -4,6 +4,7 @@ import type {
   Episode,
   LibrarySnapshot,
   LiveAnalyticsData,
+  LiveRankings,
   LiveUndo,
   LiveRecentPlay,
   LiveSyncProgress,
@@ -68,6 +69,20 @@ function chunkArray<T>(arr: T[], size: number): T[][] {
   }
   return chunks;
 }
+
+const safeFetch = async <T,>(fn: () => Promise<T>, fallback: T): Promise<T> => {
+  try {
+    return await fn();
+  } catch (err) {
+    if (
+      err instanceof SpotifyApiError &&
+      (err.code === 'RATE_LIMIT' || err.code === 'QUOTA_EXCEEDED' || err.code === 'UNAUTHORIZED')
+    ) {
+      throw err;
+    }
+    return fallback;
+  }
+};
 
 /**
  * December 2026 Spotify Web API Personal Tier compliant backend.
@@ -902,69 +917,52 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     return (page?.items ?? []).map((a) => this.mapArtist(a, false));
   }
 
-  public async getLiveAnalyticsData(
-    onProgress?: (progress: LiveSyncProgress) => void,
-    followedShows?: Show[],
-  ): Promise<LiveAnalyticsData> {
-    const safeFetch = async <T,>(fn: () => Promise<T>, fallback: T): Promise<T> => {
-      try {
-        return await fn();
-      } catch (err) {
-        if (
-          err instanceof SpotifyApiError &&
-          (err.code === 'RATE_LIMIT' || err.code === 'QUOTA_EXCEEDED' || err.code === 'UNAUTHORIZED')
-        ) {
-          throw err;
-        }
-        return fallback;
-      }
-    };
-
-    const showsToCheck = (followedShows ?? this.cachedSnapshot.followedShows).slice(0, MAX_SHOW_EPISODE_LOOKUPS);
-    const totalSteps = showsToCheck.length > 0 ? 4 : 3;
-
-    onProgress?.({ stage: 'Loading recently played tracks', completedSteps: 0, totalSteps, itemsLoaded: 0 });
-    const recentlyPlayed = await safeFetch(() => this.getRecentlyPlayed(), []);
-
-    onProgress?.({
-      stage: 'Loading top tracks (4 weeks, 6 months, about a year)',
-      completedSteps: 1,
-      totalSteps,
-      itemsLoaded: recentlyPlayed.length,
-    });
+  public async getLiveRankings(): Promise<LiveRankings> {
     const [shortTracks, medTracks, longTracks] = await Promise.all([
       safeFetch(() => this.getTopTracks('short_term'), []),
       safeFetch(() => this.getTopTracks('medium_term'), []),
       safeFetch(() => this.getTopTracks('long_term'), []),
     ]);
 
-    onProgress?.({
-      stage: 'Loading top artists (4 weeks, 6 months, about a year)',
-      completedSteps: 2,
-      totalSteps,
-      itemsLoaded: recentlyPlayed.length + shortTracks.length + medTracks.length + longTracks.length,
-    });
     const [shortArtists, medArtists, longArtists] = await Promise.all([
       safeFetch(() => this.getTopArtists('short_term'), []),
       safeFetch(() => this.getTopArtists('medium_term'), []),
       safeFetch(() => this.getTopArtists('long_term'), []),
     ]);
 
+    return {
+      topTracks: {
+        short_term: shortTracks,
+        medium_term: medTracks,
+        long_term: longTracks,
+      },
+      topArtists: {
+        short_term: shortArtists,
+        medium_term: medArtists,
+        long_term: longArtists,
+      },
+    };
+  }
+
+  public async getLiveAnalyticsData(
+    onProgress?: (progress: LiveSyncProgress) => void,
+    followedShows?: Show[],
+    rankings?: LiveRankings,
+  ): Promise<LiveAnalyticsData> {
+    const showsToCheck = (followedShows ?? this.cachedSnapshot.followedShows).slice(0, MAX_SHOW_EPISODE_LOOKUPS);
+    const totalSteps = showsToCheck.length > 0 ? 2 : 1;
+    const top = rankings ?? await this.getLiveRankings();
+    onProgress?.({ stage: 'Loading recently played tracks', completedSteps: 0, totalSteps, itemsLoaded: 0 });
+    const recentlyPlayed = await safeFetch(() => this.getRecentlyPlayed(), []);
+
     // Fetch recent episodes for followed shows to read resume_point progress and real release dates
     const showEpisodes: Episode[] = [];
     if (showsToCheck.length > 0) {
       onProgress?.({
         stage: `Checking podcast progress (${showsToCheck.length} followed shows)`,
-        completedSteps: 3,
+        completedSteps: 1,
         totalSteps,
-        itemsLoaded:
-          recentlyPlayed.length +
-          shortTracks.length +
-          medTracks.length +
-          longTracks.length +
-          shortArtists.length +
-          medArtists.length +
-          longArtists.length,
+        itemsLoaded: recentlyPlayed.length,
       });
       for (const batch of chunkArray(showsToCheck, 3)) {
         const results = await Promise.all(
@@ -984,29 +982,12 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       stage: 'Listening stats ready',
       completedSteps: totalSteps,
       totalSteps,
-      itemsLoaded:
-        recentlyPlayed.length +
-        shortTracks.length +
-        medTracks.length +
-        longTracks.length +
-        shortArtists.length +
-        medArtists.length +
-        longArtists.length +
-        showEpisodes.length,
+      itemsLoaded: recentlyPlayed.length + showEpisodes.length,
     });
 
     return {
       recentlyPlayed,
-      topTracks: {
-        short_term: shortTracks,
-        medium_term: medTracks,
-        long_term: longTracks,
-      },
-      topArtists: {
-        short_term: shortArtists,
-        medium_term: medArtists,
-        long_term: longArtists,
-      },
+      ...top,
       showEpisodes,
       resumePointsAvailable,
       fetchedAt: new Date().toISOString(),

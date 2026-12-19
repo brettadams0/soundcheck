@@ -77,7 +77,7 @@ export const PodcastCharts: React.FC<PodcastChartsProps> = ({ podcast, liveApiNo
           ) : (
             <p className="text-sm muted">
               {liveApiNote
-                ? 'Spotify’s live API does not expose podcast play history. Drop an Export ZIP to analyze episode lengths.'
+                ? 'Spotify’s live API does not expose podcast play history.'
                 : 'No podcast episodes logged in this window.'}
             </p>
           )}

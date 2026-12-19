@@ -2,9 +2,15 @@
 
 [Open Soundcheck](https://brettadams.ca/soundcheck/) to explore your Spotify listening history, make playlists and review library edits. The welcome screen starts with your own data. Choose **Explore a practice library** to try every tool on sample data. Practice edits, folders and pins stay in memory and disappear on exit or reload. Theme and interface preferences persist.
 
-## Choose a source
+## Start with Spotify
 
-- **Sign in with Spotify** for saved songs, playlists and podcast progress. Spotify [recently played](https://developer.spotify.com/documentation/web-api/reference/get-recently-played) supplies up to 50 recent music tracks. The period selector changes Spotify’s track and artist rankings only. Missing rankings stay empty. Track lengths and episode resume positions give estimates. Undated podcast progress stays out of the clock and calendar. Episodes with unknown progress are excluded from automatic cleanup. They cannot establish skips, exact podcast play dates or repeat listens. Sign in again to grant playback-position access if needed. Music links open in Spotify.
+Sign in to see Spotify’s [top tracks and artists](https://developer.spotify.com/documentation/web-api/reference/get-users-top-artists-and-tracks) while your library loads. Switch between four weeks, six months and about a year. Your choice carries through to Home and Analytics. Spotify supplies rankings without exact play counts. The preview is read-only and uses the same requests as the dashboard.
+
+For older music, **Liked Songs by year** opens at the earliest known save year among up to 2,000 loaded likes. These are [Spotify save dates](https://developer.spotify.com/documentation/web-api/reference/get-users-saved-tracks) in UTC. They cannot establish when you listened to a song. Missing dates stay separate.
+
+## Data sources and limits
+
+- **Spotify** supplies saved songs, playlists and podcast progress. Soundcheck requests one page of up to 50 [recent music plays](https://developer.spotify.com/documentation/web-api/reference/get-recently-played) per sync. The period selector changes Spotify’s track and artist rankings only. Missing rankings stay empty. Track lengths and episode resume positions give estimates. Undated podcast progress stays out of the clock and calendar. Episodes with unknown progress are excluded from automatic cleanup. They cannot establish skips, exact podcast play dates or repeat listens. Music links open in Spotify.
 - **Import a ZIP or JSON files** from [Spotify privacy settings](https://www.spotify.com/account/privacy/). Extended Streaming History supplies plays. Account data supplies playlist and library files. Select both together to combine them. Each import replaces the browser’s previous archive. An imported track can be used in a playlist without counting as a like. Episode lists can include past plays. Durations, genres and episode completion states can be estimates. Unknown release dates stay unknown.
 - **Combine both** by importing history while signed in. In this mode previews apply to the live library. Check that the archive belongs to the signed-in account. Stale-like cleanup requires dated likes and history spanning the chosen window. Live checks also require recent history with Spotify track IDs and an overlapping like. Recent Spotify plays protect songs from removal without extending archive coverage. In the guided cleanup review, uncheck any songs you want to keep.
 

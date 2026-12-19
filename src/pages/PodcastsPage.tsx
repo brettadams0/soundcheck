@@ -7,7 +7,6 @@ import {
   Info,
   ListPlus,
   Trash2,
-  Upload,
   UserMinus,
 } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
@@ -37,7 +36,6 @@ export const PodcastsPage: React.FC = () => {
     liveAnalyticsData,
     requestMutation,
     openEntity,
-    navigate,
   } = useSoundcheck();
 
   const sourceTracks = playlistSource(library);
@@ -48,8 +46,8 @@ export const PodcastsPage: React.FC = () => {
     ? podcastPlaysCount > 0
       ? 'Time estimates use saved episode progress. Spotify doesn’t report when or how often you listened.'
       : missingResumeScope
-        ? 'Spotify’s live API does not expose podcast play history, and this session did not receive episode progress yet. Sign out and sign in again to grant playback-position access, or upload a Spotify Export ZIP for full history.'
-        : 'Spotify’s live Web API does not provide podcast play history. Upload a Spotify Export ZIP to track full podcast plays, minutes, and shows.'
+        ? 'No episode progress was returned. Episodes with unknown progress stay out of automatic cleanup.'
+        : 'Browse saved episodes and followed shows. Progress appears when Spotify supplies it.'
     : undefined;
 
   const [tab, setTab] = useState<PodcastTab>('sweeper');
@@ -214,8 +212,7 @@ export const PodcastsPage: React.FC = () => {
               <span className="text-xs muted">{livePodcastNote}</span>
             </div>
           </div>
-          <div className="row-wrap">
-            {hasExportVault ? (
+          {hasExportVault && (
               <button
                 type="button"
                 className="btn btn-sm btn-podcast"
@@ -223,13 +220,7 @@ export const PodcastsPage: React.FC = () => {
               >
                 Use Export History
               </button>
-            ) : (
-              <button type="button" className="btn btn-sm" onClick={() => navigate('/data')}>
-                <Upload size={13} />
-                Upload Export ZIP
-              </button>
-            )}
-          </div>
+          )}
         </div>
       )}
 
@@ -237,13 +228,13 @@ export const PodcastsPage: React.FC = () => {
         <div className="kpi-tile">
           <span className="section-label">{isLiveApiOnly ? 'Estimated progress' : 'Podcast listening'}</span>
           <span className="kpi-value" style={{ color: 'var(--accent-podcast)' }}>
-            {isLiveApiOnly && podcastPlaysCount === 0 ? 'Not in API' : formatMinutesHuman(analytics.podcastMinutes)}
+            {isLiveApiOnly && podcastPlaysCount === 0 ? 'Unavailable' : formatMinutesHuman(analytics.podcastMinutes)}
           </span>
           <span className="kpi-meta">
             {isLiveApiOnly
               ? podcastPlaysCount > 0
                 ? `${formatNumber(podcastPlaysCount)} episodes with resume progress`
-                : 'Export ZIP needed for play time'
+                : 'No listening progress to display'
               : `${formatNumber(podcastPlaysCount)} plays logged`}
           </span>
         </div>

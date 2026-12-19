@@ -472,7 +472,8 @@ export const GuidedWizardModal: React.FC = () => {
                     Keep the first copy of each track or episode. Songs with the same recording code (ISRC) also match. Only editable playlists appear here.
                   </p>
                   {!library.playlists.some(p => !p.readOnly) && (
-                    <div className="callout">No editable playlists. Sign in or import a Spotify account archive with playlist files. Streaming history alone contains no playlists.</div>
+                    <div className="callout">{dataMode === 'live' ? 'No editable playlists. Create one in Music Workbench.'
+                      : 'No editable playlists. Sign in or import a Spotify account archive with playlist files. Streaming history alone contains no playlists.'}</div>
                   )}
                   <div className="field">
                     <label className="field-label" htmlFor="wiz-dedupe-target">Choose Library or Playlist</label>
@@ -663,7 +664,7 @@ export const GuidedWizardModal: React.FC = () => {
               {step === 1 && (
                 <div className="stack-sm">
                   <p className="text-sm" role="status">{smartMatches.length} matches in {library.likedTracks.length ? 'Liked Songs' : 'imported tracks'}. {dataMode === 'export' && 'Spotify exports omit release dates. Year filters skip unknown dates. Genres may be inferred.'}</p>
-                  {liveOnly && <p className="text-sm">Import your streaming history to use skip rates. Spotify only provides recent plays.</p>}
+                  {liveOnly && <p className="text-sm">Spotify provides recent plays without skip rates.</p>}
                   {SMART_TEMPLATES.map((tpl) => (
                     <button
                       key={tpl.id}

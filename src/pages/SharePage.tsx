@@ -218,10 +218,12 @@ export const SharePage: React.FC = () => {
     return (
       <section className="card stack-md" data-testid="share-empty">
         <h1 className="page-title">Share Studio</h1>
-        <p>No plays in this selection. Choose another period in Analytics or import listening history to create a card.</p>
+        <p>{analytics.liveEstimate ? 'No recent music or episode progress in this selection. Check your filters or refresh Spotify on Home.'
+          : 'No plays in this selection. Choose another period in Analytics or import listening history to create a card.'}</p>
         <div className="row-wrap">
           <button className="btn btn-primary" onClick={() => navigate('/analytics')}>Change filters</button>
-          <button className="btn" onClick={() => navigate('/data')}>Import history</button>
+          {analytics.liveEstimate ? <button className="btn" onClick={() => navigate('/')}>Back to Home</button>
+            : <button className="btn" onClick={() => navigate('/data')}>Import history</button>}
         </div>
       </section>
     );

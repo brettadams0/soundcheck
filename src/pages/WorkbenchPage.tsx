@@ -660,7 +660,8 @@ export const WorkbenchPage: React.FC = () => {
           {!selectedPlaylist && ['curator', 'recommend', 'ops'].includes(tab) && (
             <div className="card stack-sm">
               <h2 className="card-title">No playlists yet</h2>
-              <p>Create a playlist here or import your Spotify account data with playlist files. Streaming history only includes plays.</p>
+              <p>{dataMode === 'live' ? 'Create your first playlist here.'
+                : 'Create a playlist here or import your Spotify account data with playlist files. Streaming history only includes plays.'}</p>
             </div>
           )}
           {tab === 'curator' && selectedPlaylist && !selectedPlaylist.itemsPending && (
@@ -1240,7 +1241,7 @@ export const WorkbenchPage: React.FC = () => {
 
                 <section className="card stack-md">
                   <div>
-                    {dataMode === 'live' && liveAnalyticsScope === 'live_api' && <p>Import listening history to check for unplayed artists and albums.</p>}
+                    {liveOnly && <p>Recent music alone can’t establish which artists or albums are unplayed.</p>}
                     <div className="section-label">Listening coverage</div>
                     <h3 className="card-title">Followed Artists &amp; Saved Albums</h3>
                   </div>
@@ -1474,7 +1475,7 @@ export const WorkbenchPage: React.FC = () => {
 
               <div className="stack-sm">
                 {dataMode !== 'sample' && <p className="text-sm muted">Missing years and genres are excluded from those rules. Imported durations may be estimates.</p>}
-              {liveOnly && <p className="text-sm">Play counts cover at most 50 recent plays. Import listening history for skip rates.</p>}
+              {liveOnly && <p className="text-sm">Play counts cover up to 50 recent plays. Spotify omits skips.</p>}
                 {conditions.map((cond, index) => (
                   <div key={cond.id} className="row-wrap">
                     <select
@@ -1549,7 +1550,7 @@ export const WorkbenchPage: React.FC = () => {
 
               <div className="row-between">
                 <span className="text-sm" role="status">
-                  {unsupportedSkip ? 'Import history to use skip rates.' : invalidRule ? 'Complete the rules and check any patterns.' :
+                  {unsupportedSkip ? 'Choose a rule that doesn’t require skip rates.' : invalidRule ? 'Complete the rules and check any patterns.' :
                     smartMatches.length + ' playable tracks · up to 40'}
                 </span>
                 <button

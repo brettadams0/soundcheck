@@ -11,6 +11,7 @@ import type {
   LibrarySnapshot,
   LiveAnalyticsData,
   LiveAnalyticsScope,
+  LiveRankings,
   LiveSyncProgress,
   LiveUndo,
   RoutePath,
@@ -89,6 +90,7 @@ interface SoundcheckContextValue {
   refreshLiveSync: () => Promise<void>;
   loadPlaylistItems: (playlistId: string) => Promise<void>;
   liveAnalyticsData: LiveAnalyticsData | null;
+  rankingsPreview: LiveRankings | null;
   liveAnalyticsScope: LiveAnalyticsScope;
   setLiveAnalyticsScope: (scope: LiveAnalyticsScope) => Promise<void>;
   isSyncingLive: boolean;
@@ -186,6 +188,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   authRef.current = auth;
 
   const [liveAnalyticsData, setLiveAnalyticsData] = useState<LiveAnalyticsData | null>(null);
+  const [rankingsPreview, setRankingsPreview] = useState<LiveRankings | null>(null);
   const [liveAnalyticsScope, setLiveAnalyticsScopeState] = useState<LiveAnalyticsScope>('live_api');
   const [isSyncingLive, setIsSyncingLive] = useState(false);
   const [syncProgress, setSyncProgress] = useState<LiveSyncProgress | null>(null);
@@ -378,11 +381,12 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     async (live: LiveSpotifyBackend, preferHybridIfAvailable = true) => {
       const generation = ++syncGeneration.current;
       setIsSyncingLive(true);
-      const totalSteps = 8;
+      const totalSteps = 9;
       let loadedCount = 0;
 
-      const report = (stage: string, step: number, countDelta = 0) => {
-        loadedCount += countDelta;
+      const report = (stage: string, step: number, count = loadedCount) => {
+        if (generation !== syncGeneration.current) return;
+        loadedCount = count;
         setSyncProgress({
           stage,
           completedSteps: step,
@@ -394,23 +398,27 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       try {
         report('Verifying Spotify account', 0);
         const prof = await live.getProfile();
+        if (generation !== syncGeneration.current) return;
 
+        // Keep edits locked until hydration completes. These same six lists
+        // power the read-only preview and the finished workspace.
+        report('Loading your Spotify rankings', 1);
+        const rankings = await live.getLiveRankings();
+        if (generation !== syncGeneration.current) return;
+        setRankingsPreview(rankings);
 
-        report('Loading liked songs', 1);
+        report('Loading liked songs', 2);
         const likedTracks = await live.getLikedTracks((n) =>
-          setSyncProgress({ stage: `Loading liked songs (${n})`, completedSteps: 1, totalSteps, itemsLoaded: n }),
+          report(`Loading liked songs (${n})`, 2, n),
         );
-        report('Loading playlists', 2, likedTracks.length);
+        if (generation !== syncGeneration.current) return;
+        report('Loading playlists', 3, likedTracks.length);
 
         const playlists = await live.getPlaylists((n) =>
-          setSyncProgress({
-            stage: `Loading playlists (${n})`,
-            completedSteps: 2,
-            totalSteps,
-            itemsLoaded: loadedCount + n,
-          }),
+          report(`Loading playlists (${n})`, 3, likedTracks.length + n),
         );
-        report('Loading podcasts & library', 3, playlists.length);
+        if (generation !== syncGeneration.current) return;
+        report('Loading podcasts & library', 4, likedTracks.length + playlists.length);
 
         const [followedShows, savedEpisodes, followedArtists, savedAlbums] = await Promise.all([
           live.getFollowedShows(),
@@ -420,8 +428,8 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         ]);
         report(
           'Loading playlist tracks',
-          4,
-          followedShows.length + savedEpisodes.length + followedArtists.length + savedAlbums.length,
+          5,
+          loadedCount + followedShows.length + savedEpisodes.length + followedArtists.length + savedAlbums.length,
         );
 
         // Keep initial loading bounded. Large lists can require hundreds of
@@ -432,7 +440,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         ).slice(0, 8);
         for (const [index, pl] of preload.entries()) {
           if (generation !== syncGeneration.current) return;
-          report(`Loading playlist tracks (${index + 1}/${preload.length})`, 4);
+          report(`Loading playlist tracks (${index + 1}/${preload.length})`, 5);
           try {
             const items = await live.getPlaylistItems(pl.id);
             hydratedPlaylists[playlists.indexOf(pl)] = { ...pl, items, itemsPending: false };
@@ -455,17 +463,20 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         };
 
 
-        report('Fetching recent plays & top charts', 5);
+        if (generation !== syncGeneration.current) return;
+        report('Fetching recent plays', 6);
         const liveAnalytics = await live.getLiveAnalyticsData(
           (p) => {
+            if (generation !== syncGeneration.current) return;
             setSyncProgress({
               stage: p.stage,
-              completedSteps: 5 + Math.min(2, p.completedSteps),
+              completedSteps: 6 + p.completedSteps,
               totalSteps,
               itemsLoaded: loadedCount + p.itemsLoaded,
             });
           },
           followedShows,
+          rankings,
         );
 
 
@@ -515,6 +526,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         backendRef.current = live;
         setDataMode('live');
       } finally {
+        setRankingsPreview(null);
         setIsSyncingLive(false);
         setSyncProgress(null);
       }
@@ -1095,6 +1107,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     refreshLiveSync,
     loadPlaylistItems,
     liveAnalyticsData,
+    rankingsPreview,
     liveAnalyticsScope,
     setLiveAnalyticsScope,
     isSyncingLive,

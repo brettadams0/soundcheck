@@ -1,4 +1,6 @@
 import { SpotifyLink } from '../components/SpotifyLink';
+import { SpotifyRankings } from '../components/SpotifyRankings';
+import { SavedSongs } from '../components/SavedSongs';
 import React from 'react';
 import {
   ArrowRight,
@@ -20,13 +22,6 @@ import { formatMinutesHuman, formatNumber } from '../utils/format';
 import { onKeyboardActivate } from '../utils/keyboard';
 
 const QUICK_ACTIONS = [
-  {
-    id: 'clean-stale',
-    title: 'Clean stale likes',
-    desc: 'Find old likes using saved dates and imported play history.',
-    accent: 'music' as const,
-    icon: Trash2,
-  },
   {
     id: 'deduplicate',
     title: 'Deduplicate playlists',
@@ -61,6 +56,13 @@ const QUICK_ACTIONS = [
     desc: 'Turn your listening stats into a poster or a playlist receipt.',
     accent: 'brass' as const,
     icon: Share2,
+  },
+  {
+    id: 'clean-stale',
+    title: 'Clean stale likes',
+    desc: 'Find old likes using saved dates and imported play history.',
+    accent: 'music' as const,
+    icon: Trash2,
   },
 ];
 
@@ -113,7 +115,10 @@ export const HomePage: React.FC = () => {
         <div>
           <h1 className="page-title">Soundcheck<span>.</span></h1>
           {uxMode === 'guided' ? (
-            <p className="page-subtitle" data-testid="guided-hint">{dataMode === 'sample' ? 'Try the tools on a sample library. Changes disappear when you exit or reload.' : 'Explore your listening history, organize playlists and catch up on podcasts.'}</p>
+            <p className="page-subtitle" data-testid="guided-hint">{dataMode === 'sample'
+              ? 'Try the tools on a sample library. Changes disappear when you exit or reload.'
+              : isLiveApiOnly ? 'Explore your Spotify favourites, revisit old likes and organize playlists.'
+              : 'Explore your listening history, organize playlists and catch up on podcasts.'}</p>
           ) : (
             <div className="power-tools" data-testid="power-tools">
               <strong>Power</strong>
@@ -223,6 +228,9 @@ export const HomePage: React.FC = () => {
         </section>
       )}
 
+      {isLiveApiOnly && liveAnalyticsData && <SpotifyRankings rankings={liveAnalyticsData} />}
+      {isLiveApiOnly && <SavedSongs tracks={library.likedTracks} />}
+
       {/* KPI Strip */}
       <section className="stack-sm">
         <div className="row-between row-wrap">
@@ -233,7 +241,7 @@ export const HomePage: React.FC = () => {
         </div>
         <div className="grid-4 overview" aria-label="Listening overview metrics">
         <div className="kpi-tile">
-          <span className="section-label">Total listening</span>
+          <span className="section-label">{isLiveApiOnly ? 'Estimated time' : 'Total listening'}</span>
           <span className="kpi-value">
             <AnimatedNumber value={analytics.totalMinutes} format={(n) => formatMinutesHuman(Math.round(n))} />
           </span>
@@ -260,7 +268,7 @@ export const HomePage: React.FC = () => {
               {analytics.podcastMinutes === 0
                 ? library.followedShows.length > 0
                   ? `${library.followedShows.length} followed shows · Spotify API has no play history`
-                  : 'Spotify API returns music history only · export ZIP for podcasts'
+                  : 'Spotify provides recent music plays only'
                 : 'Podcast time from episode resume progress'}
             </span>
           )}
@@ -302,6 +310,8 @@ export const HomePage: React.FC = () => {
         <div className="grid-3">
           {QUICK_ACTIONS.map((w) => {
             const Icon = w.icon;
+            const needsHistory = isLiveApiOnly && w.id === 'clean-stale';
+            const title = needsHistory ? 'Stale likes requirements' : w.title;
             return (
               <article key={w.id} className="wizard-card">
                 <div className="stack-sm">
@@ -309,15 +319,16 @@ export const HomePage: React.FC = () => {
                     <span className={`wizard-card-icon ${w.accent}`} aria-hidden="true">
                       <Icon size={15} />
                     </span>
-                    <h3 className="card-title" style={{ fontSize: '1rem' }}>{w.title}</h3>
+                    <h3 className="card-title" style={{ fontSize: '1rem' }}>{title}</h3>
                   </div>
-                  <p className="text-sm muted">{w.desc}</p>
+                  <p className="text-sm muted">{needsHistory ? 'Recent plays alone can’t establish inactivity.'
+                    : isLiveApiOnly && w.id === 'smart-playlist' ? 'Choose songs by length, release year or genre.' : w.desc}</p>
                 </div>
                 <div>
                   <button
                     type="button"
                     className={`btn btn-sm ${w.accent === 'podcast' ? 'btn-podcast' : 'btn-ink'}`}
-                    aria-label={`Open ${w.title}`}
+                    aria-label={`Open ${title}`}
                     onClick={() => openWizard(w.id)}
                     data-testid={`wizard-launch-${w.id}`}
                   >
@@ -332,11 +343,11 @@ export const HomePage: React.FC = () => {
 
       {/* Top Music + Top Podcasts */}
       <section className="grid-2">
-        <div className="card stack-md">
+        {!isLiveApiOnly && <div className="card stack-md">
           <div className="card-header" style={{ marginBottom: 0 }}>
             <div>
               <h2 className="card-title">Top tracks</h2>
-              <p className="card-subtitle">{isLiveApiOnly ? 'Ranked by Spotify' : 'Most played in this period'}</p>
+              <p className="card-subtitle">Most played in this period</p>
             </div>
             <button type="button" className="btn btn-sm" onClick={() => navigate('/analytics')}>
               All rankings
@@ -367,17 +378,17 @@ export const HomePage: React.FC = () => {
                   </div>
                 </div>
                 <span className="font-mono text-xs muted" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
-                  {isLiveApiOnly ? (item.streams ? `${item.streams} recent` : 'Rank only') : formatMinutesHuman(item.minutes)}
+                  {formatMinutesHuman(item.minutes)}
                 </span>
               </div>
             ))}
             {analytics.topTracks.length === 0 && (
-              <p className="text-sm muted">{isLiveApiOnly && contentFilter !== 'podcast' ? 'Spotify returned no track rankings for this period.' : 'No track listening events in this window yet.'}</p>
+              <p className="text-sm muted">No track listening events in this window yet.</p>
             )}
           </div>
-        </div>
+        </div>}
 
-        <div className="card stack-md" data-testid="home-top-podcasts-card">
+        <div className="card stack-md" style={isLiveApiOnly ? { gridColumn: '1 / -1' } : undefined} data-testid="home-top-podcasts-card">
           <div className="card-header" style={{ marginBottom: 0 }}>
             <div>
               <h2 className="card-title">Top podcasts</h2>
@@ -451,17 +462,14 @@ export const HomePage: React.FC = () => {
                   </div>
                 ))}
                 <p className="text-xs muted" data-testid="home-top-podcasts-live-note">
-                  Spotify’s Web API only returns music plays in recently-played and top charts.{' '}
-                  {liveAnalyticsData?.resumePointsAvailable === false
-                    ? 'Sign out and sign in again to read episode resume progress, or upload a Spotify Export ZIP for full podcast history.'
-                    : 'Upload a Spotify Export ZIP for full podcast play counts and minutes.'}
+                  Spotify’s Web API returned no episode progress. Browse your followed shows in Podcast tools.
                 </p>
               </>
             )}
             {analytics.topShows.length === 0 && (!isLiveApiOnly || library.followedShows.length === 0) && (
               <p className="text-sm muted" data-testid="home-top-podcasts-empty">
                 {isLiveApiOnly
-                  ? 'Spotify’s Web API provides music history and some episode progress. Import Extended Streaming History for podcast plays and dates.'
+                  ? 'No followed shows or episode progress available from Spotify.'
                   : 'No podcast listening logged yet. Upload a Spotify Export ZIP with podcast history to see your top shows here.'}
               </p>
             )}
