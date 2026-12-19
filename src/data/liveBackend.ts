@@ -190,8 +190,9 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
 
     const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
     if (!url.startsWith(API_BASE + '/')) throw new Error('Invalid Spotify pagination link.');
+    const sentToken = this.accessToken;
     const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.accessToken}`,
+      Authorization: `Bearer ${sentToken}`,
       ...(init.headers as Record<string, string> | undefined),
     };
     if (init.body && !headers['Content-Type']) {
@@ -207,7 +208,10 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
 
     if (resp.status === 401) {
       if (!retriedAuth && this.onUnauthorizedHook) {
-        const refreshed = await this.onUnauthorizedHook();
+        // Another request may have finished rotating the token while this one was in flight.
+        const refreshed = sentToken === this.accessToken
+          ? await this.onUnauthorizedHook()
+          : await this.getAccessTokenHook?.() ?? this.accessToken;
         if (refreshed) {
           this.accessToken = refreshed;
           return this.request<T>(path, init, attempt, true);

@@ -254,6 +254,26 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
+  const syncGeneration = useRef(0);
+  const clearWorkspace = useCallback(() => {
+    syncGeneration.current++;
+    backendRef.current = initialBackend;
+    setProfile(exportProfile);
+    setLibrary(emptyLibrary);
+    setStreams([]);
+    setInferences([]);
+    setImportError(null);
+    setLiveAnalyticsData(null);
+    setRankingsPreview(null);
+    setLivePlayback(null);
+    setDataMode('empty');
+    setActiveEntity(null);
+    setActiveWizardId(null);
+    setHistoryOpen(false);
+    setPendingMutation(null);
+    navigate('/');
+  }, [initialBackend, navigate]);
+
   // Proactive & 401-triggered PKCE token refresh helper
   const refreshing = useRef<Promise<string | null> | null>(null);
   const performTokenRefresh = useCallback((source: AuthState): Promise<string | null> => {
@@ -276,11 +296,12 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const cleared: AuthState = { status: 'disconnected', clientId, errorMessage: error.message };
         authRef.current = cleared;
         setAuth(cleared);
+        if (backendRef.current.mode === 'live') clearWorkspace();
       }
       return null;
     }).finally(() => { refreshing.current = null; });
     return refreshing.current;
-  }, []);
+  }, [clearWorkspace]);
 
   const createLiveBackendInstance = useCallback(
     (initialAuth: AuthState): LiveSpotifyBackend => {
@@ -376,7 +397,6 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [library, liveAnalyticsData, liveAnalyticsScope]);
 
   // Full live Spotify hydration: profile + library + playlist tracks + live analytics streams + playback
-  const syncGeneration = useRef(0);
   const hydrateLiveAccount = useCallback(
     async (live: LiveSpotifyBackend, preferHybridIfAvailable = true) => {
       const generation = ++syncGeneration.current;
@@ -646,7 +666,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             setAuth(blocked);
           } else if (err instanceof SpotifyApiError && err.code === 'UNAUTHORIZED') {
             clearStoredAuth();
-            const disconnected: AuthState = { status: 'disconnected', clientId: candidateAuth.clientId };
+            const disconnected: AuthState = { status: 'disconnected', clientId: candidateAuth.clientId, errorMessage: err.message };
             authRef.current = disconnected;
             setAuth(disconnected);
           } else {
@@ -767,24 +787,6 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       pushToast(err instanceof Error ? err.message : 'Refresh failed.');
     }
   }, [dataMode, hydrateLiveAccount, liveAnalyticsScope, pushToast]);
-
-  const clearWorkspace = useCallback(() => {
-    syncGeneration.current++;
-    backendRef.current = initialBackend;
-    setProfile(exportProfile);
-    setLibrary(emptyLibrary);
-    setStreams([]);
-    setInferences([]);
-    setImportError(null);
-    setLiveAnalyticsData(null);
-    setLivePlayback(null);
-    setDataMode('empty');
-    setActiveEntity(null);
-    setActiveWizardId(null);
-    setHistoryOpen(false);
-    setPendingMutation(null);
-    navigate('/');
-  }, [initialBackend, navigate]);
 
   const importFiles = useCallback(
     async (files: File[]) => {

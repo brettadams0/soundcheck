@@ -97,6 +97,31 @@ test('discards the Spotify preview when library access fails and recovers on ret
   await expect(page.getByTestId('saved-songs')).toHaveCount(0);
 });
 
+test('removes the live workspace when Spotify rejects a refresh during use', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('soundcheck_token_bundle', JSON.stringify({
+    clientId: 'fixture', accessToken: 'fixture', refreshToken: 'fixture', expiresAt: Date.now() + 3600000,
+  })));
+  let expired = false;
+  await page.route('https://accounts.spotify.com/api/token', route => route.fulfill({
+    status: 400, json: { error: 'invalid_grant' },
+  }));
+  await page.route('https://api.spotify.com/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (expired) return route.fulfill({ status: 401 });
+    if (path === '/v1/me') return route.fulfill({ json: { id: 'fixture' } });
+    if (path === '/v1/me/player') return route.fulfill({ status: 204 });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto('#/');
+  await expect(page.getByTestId('header-signout-btn')).toBeVisible();
+  expired = true;
+  await page.getByRole('button', { name: 'Refresh library' }).click();
+  await expect(page.getByTestId('welcome')).toBeVisible();
+  await expect(page.getByTestId('welcome')).toContainText('session expired');
+  await expect(page.getByTestId('spotify-rankings')).toHaveCount(0);
+  await expect(page.getByTestId('data-mode-pill')).toHaveCount(0);
+});
+
 test('defers large playlists and reads every page before enabling comparison', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('soundcheck_token_bundle', JSON.stringify({
     clientId: 'fixture', accessToken: 'fixture', expiresAt: Date.now() + 3600000,

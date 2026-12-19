@@ -275,6 +275,28 @@ describe('December 2026 Spotify Web API Personal Tier Compliance', () => {
     expect(apiCalls).toBe(2);
   });
 
+  it('reuses a completed refresh when a parallel Spotify request returns a late 401', async () => {
+    let finish!: (response: Response) => void;
+    const slow = new Promise<Response>(resolve => { finish = resolve; });
+    const rotate = vi.fn(async () => 'replacement');
+    let calls = 0;
+    const backend = new LiveSpotifyBackend('initial', {
+      onUnauthorized: rotate,
+      fetchImpl: async (_input, init) => {
+        calls++;
+        if (calls === 1) return slow;
+        if (new Headers(init?.headers).get('Authorization') === 'Bearer initial') return mockJsonResponse({}, 401);
+        return mockJsonResponse({ items: [] });
+      },
+    });
+    const first = backend.getTopTracks('long_term');
+    await backend.getTopArtists('long_term');
+    finish(mockJsonResponse({}, 401));
+    await expect(first).resolves.toEqual([]);
+    expect(calls).toBe(4);
+    expect(rotate).toHaveBeenCalledTimes(1);
+  });
+
   it('restores playlists, unfollowed shows/artists, and saved albums via restoreSnapshot', async () => {
     const calls: { url: string; method: string; body?: string }[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
