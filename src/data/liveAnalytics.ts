@@ -87,8 +87,9 @@ export function buildLiveAnalyticsStreams(
   // (Spotify returns music tracks here; episode branch is defensive.)
   for (let idx = 0; idx < liveData.recentlyPlayed.length; idx++) {
     const entry = liveData.recentlyPlayed[idx]!;
-    const ts = entry.playedAt;
-    if (!Number.isFinite(Date.parse(ts))) continue;
+    const instant = Date.parse(entry.playedAt);
+    if (!Number.isFinite(instant)) continue;
+    const ts = new Date(instant).toISOString();
 
     if (entry.episode) {
       const ep = entry.episode;

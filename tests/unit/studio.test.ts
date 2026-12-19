@@ -149,6 +149,38 @@ it('keeps empty Spotify rankings separate from recent plays', () => {
   expect(report.musicMinutes).toBeGreaterThan(0);
 });
 
+it('counts a short ranked song even when 25 longer tracks precede it in the sample', () => {
+  const tracks = Array.from({ length: 26 }, (_, i) => ({
+    ...song, name: 'Track ' + i, id: String(i).padStart(22, '0'), uri: 'spotify:track:' + String(i).padStart(22, '0'),
+    durationMs: i === 25 ? 40000 : 240000,
+  }));
+  const short = tracks[25]!;
+  const data = {
+    ...live, topTracks: { ...live.topTracks, long_term: [short] },
+    recentlyPlayed: [...tracks, short].map((track, i) => ({
+      track, playedAt: new Date(Date.UTC(2026, 5, 1, 8, i)).toISOString(),
+    })),
+  };
+  const events = buildLiveAnalyticsStreams(data, { ...library, savedEpisodes: [], playlists: [] });
+  const report = computeAnalytics(events, library, 'all', 'music', data, true);
+  expect(report.topTracks[0]).toMatchObject({ uri: short.uri, streams: 2 });
+  expect(computeEntityStats({ type: 'track', id: short.id }, events, library, data).totalStreams).toBe(2);
+});
+
+it('ignores identical song titles on different Spotify recordings and repeated timestamps', () => {
+  const other = { ...song, id: 'x'.repeat(22), uri: 'spotify:track:' + 'x'.repeat(22) };
+  const data = {
+    ...live, recentlyPlayed: [
+      { track: other, playedAt: '2026-05-04T09:00:00Z' },
+      { track: other, playedAt: '2026-05-04T09:00:00.000Z' },
+      { track: song, playedAt: 'invalid' },
+    ],
+  };
+  const events = buildLiveAnalyticsStreams(data, { ...library, savedEpisodes: [], playlists: [] });
+  expect(computeEntityStats({ type: 'track', id: song.id }, events, library, data).totalStreams).toBe(0);
+  expect(computeEntityStats({ type: 'track', id: other.id }, events, library, data).totalStreams).toBe(1);
+});
+
 it('checks new playlists for external edits before undoing a split', async () => {
   let created = 0;
   let deletes = 0;

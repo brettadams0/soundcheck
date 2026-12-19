@@ -3,7 +3,8 @@ import { ExternalLink, X } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import { computeEntityStats } from '../engines/analyticsEngine';
 import { SleeveArt } from './SleeveArt';
-import { formatMinutesHuman, formatShortDate } from '../utils/format';
+import { formatDurationMs, formatMinutesHuman, formatShortDate } from '../utils/format';
+import { dateRangeToSpotifyTimeRange, getLiveRangeLabel } from '../data/liveAnalytics';
 import { useEscapeKey } from '../utils/useEscapeKey';
 import { useDialogFocus } from '../utils/useDialogFocus';
 
@@ -49,6 +50,13 @@ export const EntityDetailDrawer: React.FC = () => {
   if (!activeEntity || !stats) return null;
 
   const estimated = dataMode === 'live' && liveAnalyticsScope === 'live_api';
+  const liveSong = estimated && activeEntity.type === 'track';
+  const recentMusic = liveSong ? streams.filter(event => event.contentType === 'music') : [];
+  const positions = liveSong ? (['30d', '6m', 'all'] as const).map(period => ({
+    period: getLiveRangeLabel(period),
+    rank: (liveAnalyticsData?.topTracks[dateRangeToSpotifyTimeRange(period)].findIndex(track =>
+      track.uri === resolvedUri || track.id === activeEntity.id) ?? -1) + 1,
+  })) : [];
   const item = /^spotify:(track|episode):([a-zA-Z0-9]{22})$/.exec(resolvedUri);
   const url = item ? `https://open.spotify.com/${item[1]}/${item[2]}`
     : /^https:\/\/open\.spotify\.com\/(album|artist|show|playlist)\/[a-zA-Z0-9]{22}/.test(stats.spotifyUrl) ? stats.spotifyUrl
@@ -106,7 +114,34 @@ export const EntityDetailDrawer: React.FC = () => {
 
           {stats.description && <p className="text-sm muted">{stats.description}</p>}
 
-          <div className="grid-2" style={{ gap: 10 }}>
+          {liveSong ? (
+            <section className="card card-compact stack-md" aria-label="Song statistics" data-testid="song-stats">
+              {positions.some(position => position.rank > 0) && <div className="stack-sm">
+                <h3 className="section-label">Spotify rank</h3>
+                {positions.map(({ period, rank }) => (
+                  <div key={period} className="row-between">
+                    <span className="text-sm">{period}</span>
+                    {rank ? <strong className="font-mono">#{rank}</strong> : <span className="text-xs muted">Unranked</span>}
+                  </div>
+                ))}
+              </div>}
+              <div className="stack-sm">
+                <h3 className="section-label">Recent plays</h3>
+                {stats.totalStreams > 0 ? <>
+                  <strong className="kpi-value">{stats.totalStreams} {stats.totalStreams === 1 ? 'play' : 'plays'}</strong>
+                  <span className="text-sm muted">Based on {recentMusic.length} recent music {recentMusic.length === 1 ? 'play' : 'plays'} returned by Spotify.</span>
+                  {stats.lastPlayed && <span className="text-sm">Last played {new Date(stats.lastPlayed).toLocaleString()}</span>}
+                </> : <p className="text-sm">{liveAnalyticsData?.recentReadFailed
+                  ? 'Spotify couldn’t load recent plays. Refresh your library to try again.'
+                  : recentMusic.length ? 'This song is outside the recent plays Spotify returned. You may have played it earlier.'
+                    : 'Spotify returned no recent music plays for this account.'}</p>}
+                {stats.durationMs != null && stats.durationMs > 0 && <span className="text-sm muted">Track length · {formatDurationMs(stats.durationMs)}</span>}
+                <p className="text-xs muted">Spotify doesn’t supply lifetime or period play counts.</p>
+              </div>
+            </section>
+          ) : estimated && !stats.totalStreams ? (
+            <p className="callout text-sm">No matching recent activity is available from Spotify.</p>
+          ) : <div className="grid-2" style={{ gap: 10 }}>
             <div className="card card-compact">
               <div className="section-label">{estimated ? 'Estimated time' : 'Listening time'}</div>
               <div className="kpi-value" style={{ fontSize: '1.3rem', marginTop: 4 }}>
@@ -119,11 +154,11 @@ export const EntityDetailDrawer: React.FC = () => {
               <div className="kpi-value" style={{ fontSize: '1.3rem', marginTop: 4 }}>
                 {estimated || !stats.totalStreams ? '—' : `${100 - stats.skipRatePct}%`}
               </div>
-              <div className="text-xs muted">{estimated ? 'Import an archive for skips and dates.' : `${stats.skipRatePct}% skip rate`}</div>
+              <div className="text-xs muted">{estimated ? 'Spotify doesn’t supply skip rates.' : `${stats.skipRatePct}% skip rate`}</div>
             </div>
-          </div>
+          </div>}
 
-          {!(estimated && stats.kind === 'podcast') && <div className="card card-compact stack-sm">
+          {!(estimated && (liveSong || !stats.totalStreams || stats.kind === 'podcast')) && <div className="card card-compact stack-sm">
             <div className="row-between">
               <span className="section-label">Timeline</span>
               <span className="font-mono text-xs muted">
@@ -178,7 +213,7 @@ export const EntityDetailDrawer: React.FC = () => {
             target="_blank"
             rel="noopener noreferrer"
             className="btn btn-sm btn-ink"
-            aria-label={`Open ${stats.title} in Spotify`}
+            aria-label={`Open in Spotify · ${stats.title}`}
           >
             Open in Spotify
             <ExternalLink size={13} />

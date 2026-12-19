@@ -957,7 +957,8 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     const totalSteps = showsToCheck.length > 0 ? 2 : 1;
     const top = rankings ?? await this.getLiveRankings();
     onProgress?.({ stage: 'Loading recently played tracks', completedSteps: 0, totalSteps, itemsLoaded: 0 });
-    const recentlyPlayed = await safeFetch(() => this.getRecentlyPlayed(), []);
+    const recentResult = await safeFetch<LiveRecentPlay[] | null>(() => this.getRecentlyPlayed(), null);
+    const recentlyPlayed = recentResult ?? [];
 
     // Fetch recent episodes for followed shows to read resume_point progress and real release dates
     const showEpisodes: Episode[] = [];
@@ -991,6 +992,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
 
     return {
       recentlyPlayed,
+      recentReadFailed: recentResult === null,
       ...top,
       showEpisodes,
       resumePointsAvailable,

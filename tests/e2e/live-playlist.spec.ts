@@ -1,6 +1,70 @@
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
+test('song statistics distinguish recent repeats, rank-only songs and a failed Spotify read', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('soundcheck_token_bundle', JSON.stringify({
+    clientId: 'fixture', accessToken: 'fixture', expiresAt: Date.now() + 3600000,
+  })));
+  const songs = Array.from({ length: 51 }, (_, i) => ({
+    id: String(i).padStart(22, '0'), name: 'Song ' + i, type: 'track',
+    artists: [{ id: 'artist', name: 'Artist' }], duration_ms: i === 1 ? 30000 : 240000,
+  }));
+  let unavailable = true;
+  const writes: string[] = [];
+  await page.route('https://api.spotify.com/**', async route => {
+    const req = route.request();
+    if (req.method() !== 'GET') writes.push(req.method());
+    const url = new URL(req.url());
+    const path = url.pathname;
+    if (path === '/v1/me') return route.fulfill({ json: { id: 'fixture' } });
+    if (path === '/v1/me/player') return route.fulfill({ status: 204 });
+    if (path === '/v1/me/top/tracks') return route.fulfill({ json: {
+      items: url.searchParams.get('time_range') === 'short_term' ? [songs[1]] : songs.slice(0, 50),
+    } });
+    if (path === '/v1/me/player/recently-played') {
+      if (unavailable) return route.fulfill({ status: 403 });
+      const items = [songs[1], songs[1], songs[50], ...songs.slice(2, 28)].map((track, i) => ({
+        track, played_at: new Date(Date.UTC(2026, 4, 8, 9, 59 - i)).toISOString(),
+      }));
+      return route.fulfill({ json: { items: [...items, items[0]] } });
+    }
+    return route.fulfill({ json: { items: [] } });
+  });
+  const id = (key: string) => page.getByTestId(key);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.goto('#/analytics');
+  await expect(page.getByText('Spotify couldn’t load recent plays.')).toBeVisible();
+  unavailable = false;
+  await button('Retry Spotify sync').click();
+  await expect(page.getByText('29 recent plays across 28 songs')).toBeVisible();
+  await expect(page.locator('.rank-row').first()).toContainText('Rank only');
+  await expect(page.locator('.rank-row').nth(1)).toContainText('2 recent');
+  await button('Song 0').click();
+  await expect(id('song-stats')).toContainText('outside the recent plays');
+  await expect(id('song-stats')).not.toContainText(/0 plays|0m|0 recent/);
+  await button('Close entity detail').click();
+  await button('Song 1').click();
+  await expect(id('song-stats')).toContainText('2 plays');
+  await expect(id('song-stats')).toContainText('Last played');
+  await expect(id('song-stats')).toContainText('4 weeks#1');
+  await expect(id('song-stats')).toContainText('About a year#2');
+  expect((await new AxeBuilder({ page }).include('[data-testid="entity-detail-drawer"]').analyze()).violations.map(v => v.id)).toEqual([]);
+  await button('Close entity detail').click();
+  await button('Show all 50 songs').click();
+  await expect(button('Song 49')).toBeVisible();
+  await button('Recent plays').click();
+  await expect(page.locator('.rank-row').first()).toContainText('2 plays');
+  await button('Show all 28 songs').click();
+  await expect(button('Song 50')).toBeVisible();
+  await expect(button('Song 0')).toHaveCount(0);
+  await expect(page.locator('.rank-row')).toHaveCount(28);
+  await id('range-30d').click();
+  await expect(button('Spotify rank')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.rank-row')).toHaveCount(1);
+  await expect(page.locator('.rank-row')).toContainText('2 recent');
+  expect(writes).toEqual([]);
+});
+
 test('Spotify rankings work during sync and older likes use save dates only', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('soundcheck_token_bundle', JSON.stringify({
     clientId: 'fixture', accessToken: 'fixture', expiresAt: Date.now() + 3600000,

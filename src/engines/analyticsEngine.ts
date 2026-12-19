@@ -97,6 +97,7 @@ export interface AnalyticsSummary {
   shuffleRatePct: number;
 
   topTracks: RankedItem[];
+  recentTracks: RankedItem[];
   topArtists: RankedItem[];
   topAlbums: RankedItem[];
   topGenres: RankedItem[];
@@ -195,6 +196,7 @@ function buildRanked(
     kind: 'music' | 'podcast';
     imageUrl?: string;
   } | null,
+  limit = 25,
 ): RankedItem[] {
   const tally = (list: StreamEvent[]) => {
     const map = new Map<
@@ -237,7 +239,7 @@ function buildRanked(
 
   return Array.from(currentMap.entries())
     .sort((a, b) => b[1].ms - a[1].ms)
-    .slice(0, 25)
+    .slice(0, limit)
     .map(([key, row], idx) => {
       const prevRank = priorRankLookup.get(key);
       const rankDelta = prevRank !== undefined ? prevRank - (idx + 1) : null;
@@ -339,7 +341,6 @@ export function computeAnalytics(
 
   // Split filtered streams into current half vs prior half for period-over-period rank deltas
   const midIdx = Math.floor(streams.length / 2);
-  const recentHalf = streams.slice(0, midIdx);
   const olderHalf = streams.slice(midIdx);
 
   // Lookup maps from library + live Spotify top/recent metadata
@@ -530,7 +531,10 @@ export function computeAnalytics(
     Array.from(introCounts.values()).sort((a, b) => b.count - a.count)[0] ?? null;
 
   // Top Rankings (all 6 entity types)
-  const streamTopTracks = buildRanked(recentHalf.length ? streams : streams, olderHalf, (ev) => {
+  // Match the complete recent sample before limiting the rows shown in the UI.
+  // A shorter track can fall outside a duration-based top 25 even with repeats.
+  const sampleLimit = useLiveTopRankings ? streams.length : 25;
+  const streamTopTracks = buildRanked(streams, olderHalf, (ev) => {
     if (ev.contentType !== 'music' || !ev.trackName) return null;
     const libTrack = trackByUri.get(ev.uri);
     return {
@@ -543,7 +547,7 @@ export function computeAnalytics(
       kind: 'music',
       imageUrl: libTrack?.imageUrl ?? mediaMaps.trackImageByUri.get(ev.uri),
     };
-  });
+  }, sampleLimit);
 
   const streamTopArtists = buildRanked(streams, olderHalf, (ev) => {
     if (ev.contentType !== 'music' || !ev.artistName) return null;
@@ -559,7 +563,7 @@ export function computeAnalytics(
       kind: 'music',
       imageUrl: info?.imageUrl ?? mediaMaps.artistImageByName.get(ev.artistName.toLowerCase()),
     };
-  });
+  }, sampleLimit);
 
   const liveSpotifyRange = dateRangeToSpotifyTimeRange(dateRange);
   const liveTrackList = useLiveTopRankings && contentFilter !== 'podcast' ? (liveData?.topTracks[liveSpotifyRange] ?? []) : [];
@@ -568,7 +572,7 @@ export function computeAnalytics(
   const streamTrackLookup = new Map(streamTopTracks.map((t) => [t.uri, t]));
   const topTracks: RankedItem[] =
     useLiveTopRankings
-      ? liveTrackList.slice(0, 25).map((tr) => {
+      ? liveTrackList.slice(0, 50).map((tr) => {
           const matched = streamTrackLookup.get(tr.uri);
           const estStreams = matched?.streams ?? 0;
           const estMin = matched?.minutes ?? 0;
@@ -983,6 +987,7 @@ export function computeAnalytics(
     completionRatePct,
     shuffleRatePct,
     topTracks,
+    recentTracks: useLiveTopRankings ? [...streamTopTracks].sort((a, b) => b.streams - a.streams) : [],
     topArtists,
     topAlbums,
     topGenres,
@@ -1073,9 +1078,12 @@ export function computeEntityStats(
       tr?.isrc ? `ISRC ${tr.isrc}` : '',
       tr && !tr.isAvailable ? 'Unavailable' : '',
     ].filter(Boolean);
-    matchingEvents = streams.filter(
-      (ev) => ev.uri === tr?.uri || ev.uri === ref.id || (tr && ev.trackName === tr.name && ev.artistName === tr.artistNames[0]),
-    );
+    // A matching title and artist can describe several distinct Spotify recordings.
+    const uri = tr?.uri ?? ref.id;
+    matchingEvents = streams.filter(ev => ev.contentType === 'music' && (
+      ev.uri === uri || ev.uri === ref.id ||
+      (!liveData && tr && !ev.uri && ev.trackName === tr.name && ev.artistName === tr.artistNames[0])
+    ));
     playlistsContaining = library.playlists
       .filter((p) => p.items.some((i) => i.uri === tr?.uri || i.uri === ref.id))
       .map((p) => ({ id: p.id, name: p.name }));

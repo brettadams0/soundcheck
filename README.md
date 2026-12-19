@@ -8,6 +8,12 @@ Sign in to see Spotify’s [top tracks and artists](https://developer.spotify.co
 
 For older music, **Liked Songs by year** opens at the earliest known save year among up to 2,000 loaded likes. These are [Spotify save dates](https://developer.spotify.com/documentation/web-api/reference/get-users-saved-tracks) in UTC. They cannot establish when you listened to a song. Missing dates stay separate.
 
+### Check a song on mobile
+
+Open **Stats → Tracks**. **Spotify rank** shows your favourites for the selected period. **Recent plays** lists songs from the latest Spotify response, including songs outside those rankings. Counts cover up to 50 recent music plays across all songs. Changing the ranking period cannot extend that sample. “Rank only” means the recording did not appear in the sample.
+
+Tap a song to see its available Spotify rankings and, when reported, the recent count and latest play time. Soundcheck matches the recording by Spotify ID. Repeats at different times count separately. If the recent request fails, use **Retry Spotify sync**.
+
 ## Data sources and limits
 
 - **Spotify** supplies saved songs, playlists and podcast progress. Soundcheck requests one page of up to 50 [recent music plays](https://developer.spotify.com/documentation/web-api/reference/get-recently-played) per sync. The period selector changes Spotify’s track and artist rankings only. Missing rankings stay empty. Track lengths and episode resume positions give estimates. Undated podcast progress stays out of the clock and calendar. Episodes with unknown progress are excluded from automatic cleanup. They cannot establish skips, exact podcast play dates or repeat listens. Music links open in Spotify.

@@ -42,14 +42,21 @@ export const AnalyticsPage: React.FC = () => {
     setContentFilter,
     openEntity,
     requestMutation,
+    refreshLiveSync,
+    isSyncingLive,
   } = useSoundcheck();
 
   const [rankingTab, setRankingTab] = useState<RankingTab>('tracks');
+  const [showRecent, setShowRecent] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [sortMetric, setSortMetric] = useState<'minutes' | 'streams'>('minutes');
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyType, setHistoryType] = useState<'all' | 'music' | 'podcast'>('all');
 
   const isLiveApiOnly = dataMode === 'live' && liveAnalyticsScope === 'live_api';
+  const liveTracks = isLiveApiOnly && rankingTab === 'tracks' && contentFilter !== 'podcast';
+  const recentView = liveTracks && showRecent;
+  const recentCount = analytics.recentTracks.reduce((sum, row) => sum + row.streams, 0);
   const missingSample = isLiveApiOnly && !analytics.totalStreams;
   const showMusicCharts = !isLiveApiOnly || analytics.musicMinutes > 0;
   const livePodcastPlayCount = analytics.podcastAnalytics.completionFunnel[0]?.count ?? 0;
@@ -62,6 +69,7 @@ export const AnalyticsPage: React.FC = () => {
     : undefined;
 
   const activeRankings = useMemo(() => {
+    if (recentView) return analytics.recentTracks;
     const raw =
       rankingTab === 'tracks'
         ? analytics.topTracks
@@ -80,7 +88,7 @@ export const AnalyticsPage: React.FC = () => {
     return [...raw].sort((a, b) =>
       sortMetric === 'minutes' ? b.minutes - a.minutes : b.streams - a.streams,
     );
-  }, [analytics, isLiveApiOnly, rankingTab, sortMetric]);
+  }, [analytics, isLiveApiOnly, rankingTab, sortMetric, recentView]);
 
   const filteredHistory = useMemo(() => {
     const q = historyQuery.trim().toLowerCase();
@@ -113,7 +121,7 @@ export const AnalyticsPage: React.FC = () => {
   const handleSaveTopAsPlaylist = () => {
     const uriItems = savableRankingUris;
     if (uriItems.length === 0) return;
-    const period = isLiveApiOnly && rankingTab === 'episodes' ? 'Episode progress'
+    const period = recentView ? 'Recent plays' : isLiveApiOnly && rankingTab === 'episodes' ? 'Episode progress'
       : rangeOptions.find(option => option.key === dateRange)?.label ?? dateRange;
     const plName = `Top ${rankingTab === 'episodes' ? 'Episodes' : 'Tracks'} (${period})`;
     requestMutation(
@@ -127,7 +135,8 @@ export const AnalyticsPage: React.FC = () => {
           op: 'add',
           label: `${r.name} — ${r.subtitle}`,
           detail: isLiveApiOnly
-            ? rankingTab === 'episodes' ? `Approx. ${r.minutes} min of progress` : 'Spotify ranking'
+            ? recentView ? `${r.streams} recent ${r.streams === 1 ? 'play' : 'plays'}`
+              : rankingTab === 'episodes' ? `Approx. ${r.minutes} min of progress` : 'Spotify ranking'
             : `${Math.round(r.minutes)} min · ${r.streams} plays`,
           uri: r.uri,
         })),
@@ -192,7 +201,7 @@ export const AnalyticsPage: React.FC = () => {
                 key={opt.key}
                 type="button"
                 className={`tab-btn ${dateRange === opt.key || (isLiveApiOnly && opt.key === 'all' && dateRange === '1y') ? 'active' : ''}`}
-                onClick={() => setDateRange(opt.key)}
+                onClick={() => { setDateRange(opt.key); setShowRecent(false); setExpanded(false); }}
                 data-testid={`range-${opt.key}`}
               >
                 {opt.label}
@@ -206,7 +215,7 @@ export const AnalyticsPage: React.FC = () => {
                 key={f}
                 type="button"
                 className={`tab-btn ${contentFilter === f ? 'active' : ''}`}
-                onClick={() => setContentFilter(f)}
+                onClick={() => { setContentFilter(f); setExpanded(false); }}
                 data-testid={`filter-${f}`}
               >
                 {f === 'all' ? 'All' : f === 'music' ? 'Music' : 'Podcasts'}
@@ -303,7 +312,8 @@ export const AnalyticsPage: React.FC = () => {
           {isLiveApiOnly ? (
             <>
               <span className="section-label">Recent music</span>
-              <span className="kpi-value">{liveAnalyticsData?.recentlyPlayed.length ?? 0} plays</span>
+              <span className="kpi-value">{contentFilter === 'podcast' ? 'Filtered out' :
+                recentCount ? `${recentCount} ${recentCount === 1 ? 'play' : 'plays'}` : 'Unavailable'}</span>
               <span className="kpi-meta">Spotify returns up to 50 recent plays per request. Skips are unavailable.</span>
             </>
           ) : <>
@@ -326,8 +336,10 @@ export const AnalyticsPage: React.FC = () => {
               Top Charts
             </h2>
             <p className="card-subtitle">
-              {isLiveApiOnly && (rankingTab === 'tracks' || rankingTab === 'artists')
-                ? 'Ranked directly from your Spotify account for the selected period.'
+              {recentView
+                ? 'Counts cover the recent music returned by Spotify, regardless of the ranking period.'
+                : isLiveApiOnly && (rankingTab === 'tracks' || rankingTab === 'artists')
+                ? 'Spotify ranks your favourites without period play counts. “Rank only” means there’s no match in your recent plays.'
                 : 'Click any row to inspect personal listening history and playlist appearances.'}
             </p>
           </div>
@@ -341,7 +353,7 @@ export const AnalyticsPage: React.FC = () => {
                   role="tab"
                   aria-selected={rankingTab === tab}
                   className={`tab-btn ${rankingTab === tab ? 'active' : ''}`}
-                  onClick={() => setRankingTab(tab)}
+                  onClick={() => { setRankingTab(tab); setExpanded(false); }}
                   data-testid={`rank-tab-${tab}`}
                 >
                   {tab.charAt(0).toUpperCase() + tab.slice(1)}
@@ -383,8 +395,25 @@ export const AnalyticsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="data-list">
-          {activeRankings.slice(0, 12).map((item, idx) => (
+        {liveTracks && <div className="row-between row-wrap">
+          <div className="tabs" role="group" aria-label="Track statistics">
+            <button type="button" className={recentView ? 'tab-btn' : 'tab-btn active'} aria-pressed={!recentView}
+              onClick={() => { setShowRecent(false); setExpanded(false); }}>Spotify rank</button>
+            <button type="button" className={recentView ? 'tab-btn active' : 'tab-btn'} aria-pressed={recentView}
+              onClick={() => { setShowRecent(true); setExpanded(false); }}>Recent plays</button>
+          </div>
+          {recentCount > 0 && <span className="text-sm muted">
+            {recentCount} recent {recentCount === 1 ? 'play' : 'plays'} across {analytics.recentTracks.length} {analytics.recentTracks.length === 1 ? 'song' : 'songs'}
+          </span>}
+          {liveAnalyticsData?.recentReadFailed && <div className="row-wrap">
+            <span className="text-sm muted">Spotify couldn’t load recent plays.</span>
+            <button className="btn btn-sm" disabled={isSyncingLive} onClick={() => void refreshLiveSync()}>
+              {isSyncingLive ? 'Syncing…' : 'Retry Spotify sync'}
+            </button>
+          </div>}
+        </div>}
+        <div className={liveTracks ? 'data-list live-song-list' : 'data-list'}>
+          {activeRankings.slice(0, liveTracks && expanded ? undefined : 12).map((item, idx) => (
             <div
               key={`${rankingTab}_${item.uri}_${idx}`}
               className="data-row interactive rank-row"
@@ -431,7 +460,8 @@ export const AnalyticsPage: React.FC = () => {
                   <SpotifyLink uri={item.uri} title={`${item.name} by ${item.subtitle}`} />
                 )}
                 {isLiveApiOnly && (rankingTab === 'tracks' || rankingTab === 'artists') ? (
-                  <span className="text-xs muted">{item.streams ? `${item.streams} recent` : 'Rank only'}</span>
+                  <span className="text-xs muted">{recentView ? `${item.streams} ${item.streams === 1 ? 'play' : 'plays'}`
+                    : item.streams ? `${item.streams} recent` : 'Rank only'}</span>
                 ) : <div className="rank-stat-col">
                   <div className="font-mono text-sm" style={{ fontWeight: 600 }}>
                     {sortMetric === 'minutes' ? formatMinutesHuman(item.minutes) : `${item.streams}×`}
@@ -445,7 +475,8 @@ export const AnalyticsPage: React.FC = () => {
           ))}
           {activeRankings.length === 0 && (
             <p className="text-sm muted" style={{ padding: '12px 4px' }} data-testid="rankings-empty-state">
-              {isLiveApiOnly && (rankingTab === 'tracks' || rankingTab === 'artists') && contentFilter !== 'podcast'
+              {recentView ? 'No recent music plays are available. Choose Spotify rank to see your favourites.'
+                : isLiveApiOnly && (rankingTab === 'tracks' || rankingTab === 'artists') && contentFilter !== 'podcast'
                 ? 'Spotify returned no rankings for this period.'
                 : isLiveApiOnly && (rankingTab === 'shows' || rankingTab === 'episodes') && contentFilter !== 'music' ? (
                 livePodcastNote
@@ -458,6 +489,11 @@ export const AnalyticsPage: React.FC = () => {
             </p>
           )}
         </div>
+        {liveTracks && activeRankings.length > 12 && (
+          <button type="button" className="range-link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? 'Show fewer songs' : `Show all ${activeRankings.length} songs`}
+          </button>
+        )}
       </section>
 
       {/* 24h Polar Clock + Streaks/Binge/Devices */}

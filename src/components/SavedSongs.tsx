@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import type { Track } from '../types/domain';
 import { SpotifyLink } from './SpotifyLink';
+import { useSoundcheck } from '../store/SoundcheckContext';
 import { SleeveArt } from './SleeveArt';
 
 const pageSize = 5;
 
 export function SavedSongs({ tracks }: { tracks: Track[] }) {
+  const { openEntity } = useSoundcheck();
   const [selection, setSelection] = useState('');
   const [offset, setOffset] = useState(0);
   const groups = useMemo(() => {
@@ -44,7 +46,8 @@ export function SavedSongs({ tracks }: { tracks: Track[] }) {
             <div className="row min-w-0">
               <SleeveArt seed={track.id} label={track.name} imageUrl={track.imageUrl} size={40} />
               <div className="min-w-0">
-                <div className="truncate" title={track.name}>{track.name}</div>
+                <button type="button" className="entity-link truncate" style={{ maxWidth: '100%' }} title={track.name}
+                  onClick={() => openEntity({ type: 'track', id: track.id })}>{track.name}</button>
                 <div className="truncate text-xs muted">{track.artistNames.join(', ')}</div>
               </div>
             </div>
