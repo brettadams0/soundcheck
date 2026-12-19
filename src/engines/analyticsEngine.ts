@@ -133,6 +133,7 @@ export interface AnalyticsSummary {
     weeksToClearBacklog: number;
     finishedEpisodesCount: number;
     inProgressCount: number;
+    unknownCount: number;
     abandonedCount: number;
   };
   playlistHealth: PlaylistHealthReport[];
@@ -923,8 +924,14 @@ export function computeAnalytics(
   let backlogMs = 0;
   let finishedEpisodesCount = 0;
   let inProgressCount = 0;
+  let unknownCount = 0;
   let abandonedCount = 0;
   for (const ep of library.savedEpisodes) {
+    if (ep.hasResumePoint === false) {
+      unknownCount++;
+      backlogMs += ep.durationMs;
+      continue;
+    }
     const ratio = ep.durationMs > 0 ? ep.resumePoint.resumePositionMs / ep.durationMs : 0;
     if (ep.resumePoint.fullyPlayed) {
       finishedEpisodesCount++;
@@ -1025,6 +1032,7 @@ export function computeAnalytics(
       weeksToClearBacklog,
       finishedEpisodesCount,
       inProgressCount,
+      unknownCount,
       abandonedCount,
     },
     playlistHealth,
@@ -1131,7 +1139,8 @@ export function computeEntityStats(
     kind = 'podcast';
     const ep =
       library.savedEpisodes.find((e) => e.id === ref.id || e.uri === ref.id) ??
-      liveData?.showEpisodes?.find((e) => e.id === ref.id || e.uri === ref.id);
+      liveData?.showEpisodes?.find((e) => e.id === ref.id || e.uri === ref.id) ??
+      library.playlists.flatMap(p => p.items).find(i => i.episode?.id === ref.id || i.episode?.uri === ref.id)?.episode;
     title = ep?.name ?? ref.id;
     subtitle = ep ? `${ep.showName} · ${ep.publisher}` : 'Podcast Episode';
     spotifyUrl = ep?.spotifyUrl ?? spotifyUrl;
@@ -1141,7 +1150,7 @@ export function computeEntityStats(
     if (ep) {
       const pct = Math.round((ep.resumePoint.resumePositionMs / Math.max(1, ep.durationMs)) * 100);
       metadataBadges = [
-        ep.resumePoint.fullyPlayed ? 'Finished' : `${pct}% played`,
+        ep.hasResumePoint === false ? 'Progress unavailable' : ep.resumePoint.fullyPlayed ? 'Finished' : `${pct}% played`,
         `${Math.round(ep.durationMs / 60_000)} min`,
       ];
     }
@@ -1154,11 +1163,11 @@ export function computeEntityStats(
   } else if (ref.type === 'playlist') {
     const pl = library.playlists.find((p) => p.id === ref.id);
     title = pl?.name ?? ref.id;
-    subtitle = pl ? `By ${pl.ownerName} · ${pl.items.length} items` : 'Playlist';
+    subtitle = pl ? `By ${pl.ownerName} · ${pl.itemsPending ? 'Tracks not loaded' : pl.items.length + ' items'}` : 'Playlist';
     spotifyUrl = pl?.spotifyUrl ?? spotifyUrl;
     imageUrl = pl?.coverDataUrl;
     description = pl?.description;
-    const health = pl ? computePlaylistHealth(pl, streams) : null;
+    const health = pl && !pl.itemsPending ? computePlaylistHealth(pl, streams) : null;
     metadataBadges = health
       ? [`Health ${health.score}/100`, `${health.durationMin} min`, pl?.readOnly ? 'Read-Only' : 'Editable']
       : [];

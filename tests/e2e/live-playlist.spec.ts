@@ -1,5 +1,43 @@
 import { test, expect } from '@playwright/test';
 
+test('defers large playlists and reads every page before enabling comparison', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('soundcheck_token_bundle', JSON.stringify({
+    clientId: 'fixture', accessToken: 'fixture', expiresAt: Date.now() + 3600000,
+  })));
+  const offsets: number[] = [];
+  await page.route('https://api.spotify.com/**', async route => {
+    const url = new URL(route.request().url());
+    const owner = { id: 'test' };
+    if (url.pathname === '/v1/me') return route.fulfill({ json: owner });
+    if (url.pathname === '/v1/me/playlists') return route.fulfill({ json: { items: [
+      { id: 'small', name: 'Empty', owner, items: { total: 0 } },
+      { id: 'big', name: 'Box set', owner, items: { total: 201 } },
+    ] } });
+    if (url.pathname === '/v1/playlists/big/items') {
+      const offset = Number(url.searchParams.get('offset'));
+      offsets.push(offset);
+      const items = Array.from({ length: Math.min(50, 201 - offset) }, (_, i) =>
+        ({ item: { uri: 'spotify:track:' + (offset + i), name: 'Title ' + (offset + i) } }));
+      url.searchParams.set('offset', String(offset + 50));
+      return route.fulfill({ json: { items, total: 201, next: offset < 200 ? url.href : null } });
+    }
+    if (url.pathname === '/v1/me/player') return route.fulfill({ status: 204 });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto('#/workbench');
+  await page.getByTestId('ux-power-btn').click();
+  await page.getByTestId('wb-tab-ops').click();
+  const merge = page.getByTestId('merge-playlists-btn');
+  await expect(merge).toBeDisabled();
+  expect(offsets).toEqual([]);
+  await page.getByRole('button', { name: 'Load comparison tracks' }).click();
+  await expect(merge).toBeEnabled();
+  expect(offsets).toEqual([0, 50, 100, 150, 200]);
+  await merge.click();
+  await expect(page.getByTestId('dry-run-modal')).toContainText('201 unique items');
+  await page.getByTestId('dry-run-cancel').click();
+});
+
 // The API below is entirely simulated. Never point this test at a connected browser.
 test('re-reads the saved order, persists undo across reloads and never writes outside the chosen playlist', async ({ page }) => {
   await page.addInitScript(() => {

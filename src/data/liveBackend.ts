@@ -308,6 +308,8 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     const show = (raw.show as Record<string, unknown> | undefined) ?? {};
     const hasResumePoint = typeof raw.resume_point === 'object' && raw.resume_point !== null;
     const rp = (hasResumePoint ? (raw.resume_point as Record<string, unknown>) : {}) as Record<string, unknown>;
+    const validProgress = typeof rp.fully_played === 'boolean' &&
+      typeof rp.resume_position_ms === 'number' && Number.isFinite(rp.resume_position_ms) && rp.resume_position_ms >= 0;
     const epImages = Array.isArray(raw.images) ? (raw.images as { url?: string }[]) : [];
     const showImages = Array.isArray(show.images) ? (show.images as { url?: string }[]) : [];
 
@@ -323,10 +325,10 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       addedAt,
       durationMs: Number(raw.duration_ms ?? 0),
       resumePoint: {
-        fullyPlayed: Boolean(rp.fully_played),
-        resumePositionMs: Number(rp.resume_position_ms ?? 0),
+        fullyPlayed: validProgress && Boolean(rp.fully_played),
+        resumePositionMs: validProgress ? Number(rp.resume_position_ms) : 0,
       },
-      hasResumePoint: typeof rp.fully_played === 'boolean' && typeof rp.resume_position_ms === 'number',
+      hasResumePoint: validProgress,
       saved,
       imageUrl: epImages[0]?.url ?? showImages[0]?.url ?? fallbackShow?.imageUrl,
       spotifyUrl: `https://open.spotify.com/episode/${id}`,
@@ -362,6 +364,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       for (const row of page.items ?? []) {
         if (row?.track && (row.track.uri || row.track.id)) out.push(this.mapTrack(row.track, row.added_at));
       }
+      if (out.length > MAX_LIKED_TRACKS) out.length = MAX_LIKED_TRACKS;
       onProgress?.(out.length);
       nextPath = page.next ?? null;
     }
@@ -441,10 +444,12 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
           snapshotId: String(raw.snapshot_id ?? ''),
           coverDataUrl: images[0]?.url,
           items: inlineItems,
+          itemCount: container?.total,
           itemsPending: !complete && container?.total !== 0,
           spotifyUrl: `https://open.spotify.com/playlist/${id}`,
         });
       }
+      if (out.length > MAX_PLAYLISTS) out.length = MAX_PLAYLISTS;
       onProgress?.(out.length);
       nextPath = page.next ?? null;
     }
@@ -499,6 +504,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     const cached = this.cachedSnapshot.playlists.find(p => p.id === playlistId);
     if (cached) {
       cached.items = items;
+      cached.itemCount = items.length;
       cached.itemsPending = false;
     }
     return items;
@@ -723,6 +729,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
           spotifyUrl: `https://open.spotify.com/album/${id}`,
         });
       }
+      if (out.length > MAX_SAVED_ALBUMS) out.length = MAX_SAVED_ALBUMS;
       onProgress?.(out.length);
       nextPath = page.next ?? null;
     }
@@ -751,6 +758,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
         if (!a) continue;
         out.push(this.mapArtist(a, true));
       }
+      if (out.length > MAX_FOLLOWED_ARTISTS) out.length = MAX_FOLLOWED_ARTISTS;
       onProgress?.(out.length);
       nextPath = page.artists?.next ?? null;
     }
@@ -796,6 +804,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
           spotifyUrl: `https://open.spotify.com/show/${id}`,
         });
       }
+      if (out.length > MAX_FOLLOWED_SHOWS) out.length = MAX_FOLLOWED_SHOWS;
       onProgress?.(out.length);
       nextPath = page.next ?? null;
     }
@@ -824,6 +833,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       for (const r of page.items ?? []) {
         if (r?.episode) out.push(this.mapEpisode(r.episode, r.added_at));
       }
+      if (out.length > MAX_SAVED_EPISODES) out.length = MAX_SAVED_EPISODES;
       onProgress?.(out.length);
       nextPath = page.next ?? null;
     }

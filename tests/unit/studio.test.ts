@@ -4,7 +4,7 @@ import { buildDemoDataset } from '../../src/data/demoSeed';
 import { LiveSpotifyBackend } from '../../src/data/liveBackend';
 import { buildLiveAnalyticsStreams, getLiveRangeLabel } from '../../src/data/liveAnalytics';
 import { ExpiredGrantError, refreshAccessToken } from '../../src/data/auth';
-import { computeAnalytics } from '../../src/engines/analyticsEngine';
+import { computeAnalytics, computeEntityStats } from '../../src/engines/analyticsEngine';
 import {
   auditDormantShows, categorizeSavedEpisodes, evaluateSmartRules, exportPlaylistAsCsv,
   exportPlaylistAsMarkdown, parseReimportUris,
@@ -19,6 +19,36 @@ const live: LiveAnalyticsData = {
   topTracks: { short_term: [], medium_term: [], long_term: [] },
   topArtists: { short_term: [], medium_term: [], long_term: [] },
 };
+
+it('keeps incomplete progress out of episode details, sweeps and listening totals', async () => {
+  const backend = new LiveSpotifyBackend('fixture', async () => Response.json({
+    items: [{ episode: { id: 'sample', duration_ms: 1800000, resume_point: { fully_played: true } } }],
+  }));
+  const data = { ...library, playlists: [], savedEpisodes: await backend.getSavedEpisodes() };
+  expect(buildLiveAnalyticsStreams(live, data)).toEqual([]);
+  expect(categorizeSavedEpisodes(data.savedEpisodes).unknown).toHaveLength(1);
+  expect(computeAnalytics([], data, 'all', 'all', live, true).podcastAnalytics)
+    .toMatchObject({ unknownCount: 1, finishedEpisodesCount: 0, backlogHours: 0.5 });
+  expect(computeEntityStats({ type: 'episode', id: 'sample' }, [], data).metadataBadges)
+    .toContain('Progress unavailable');
+});
+
+it('enforces sync caps when skipped rows leave space for only part of the last page', async () => {
+  let pages = 0;
+  const backend = new LiveSpotifyBackend('fixture', async () => {
+    const page = pages++;
+    const items = Array.from({ length: 50 }, (_, i) => ({
+      id: page === 0 && !i ? null : 'list-' + (page * 50 + i), items: { total: 1000 },
+    }));
+    return Response.json({ items, next: '/me/playlists?offset=' + pages * 50 });
+  });
+  const lists = await backend.getPlaylists();
+  expect(lists).toHaveLength(200);
+  expect(lists[0]).toMatchObject({ itemsPending: true, itemCount: 1000 });
+  expect(computeEntityStats({ type: 'playlist', id: lists[0]!.id }, [], { ...library, playlists: lists }).metadataBadges)
+    .toEqual([]);
+  expect(pages).toBe(5);
+});
 
 it('keeps undated positions off the clock and calendar and respects the completion flag', () => {
   const data = { ...library, playlists: [], savedEpisodes: [

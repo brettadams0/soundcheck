@@ -312,7 +312,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (undo && playlists.some(pl => change.created.includes(pl.id))) mismatch = true;
       for (const pl of playlists) {
         const order = expected.get(pl.id);
-        if (order || (pl.itemsPending && !pl.readOnly && !previous.get(pl.id)?.itemsPending)) {
+        if (order || (pl.itemsPending && !pl.readOnly && previous.get(pl.id)?.itemsPending === false)) {
           pl.items = await backend.getPlaylistItems(pl.id);
           pl.itemsPending = false;
         }
@@ -345,12 +345,15 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const loaded = new Map(library.playlists.map(p => [p.id, p]));
       for (const pl of playlists) {
         const previous = loaded.get(pl.id);
-        if (pl.itemsPending && !pl.readOnly && !previous?.itemsPending) {
+        if (pl.itemsPending && !pl.readOnly && previous?.itemsPending === false) {
           try {
             pl.items = await backend.getPlaylistItems(pl.id);
             pl.itemsPending = false;
-          } catch {
-            pl.readOnly = true;
+          } catch (err) {
+            if (err instanceof SpotifyApiError && ['QUOTA_EXCEEDED', 'RATE_LIMIT', 'UNAUTHORIZED'].includes(err.code)) {
+              throw err;
+            }
+            // A failed read leaves this list pending, not empty.
           }
         }
       }
@@ -421,29 +424,24 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           followedShows.length + savedEpisodes.length + followedArtists.length + savedAlbums.length,
         );
 
-        // Hydrate tracks for the first 8 playlists that don't include inline items
+        // Keep initial loading bounded. Large lists can require hundreds of
+        // requests and must never be presented as partially editable.
         const hydratedPlaylists = [...playlists];
-        let hydratedCount = 0;
-        for (let i = 0; i < hydratedPlaylists.length && hydratedCount < 8; i++) {
-          const pl = hydratedPlaylists[i]!;
-          if (pl.itemsPending && !pl.readOnly) {
-            hydratedCount++;
-            try {
-              const items = await live.getPlaylistItems(pl.id);
-              hydratedPlaylists[i] = { ...pl, items, itemsPending: false };
-              setSyncProgress({
-                stage: `Loading playlist tracks (${hydratedCount}/${Math.min(8, hydratedPlaylists.length)})`,
-                completedSteps: 4,
-                totalSteps,
-                itemsLoaded: loadedCount + items.length,
-              });
-            } catch (err) {
-              if (err instanceof SpotifyApiError && ['QUOTA_EXCEEDED', 'RATE_LIMIT', 'UNAUTHORIZED'].includes(err.code)) {
-                throw err;
-              }
-              // Keep ownership separate from a failed read. Selection can retry.
-              hydratedPlaylists[i] = pl;
+        const preload = playlists.filter(pl =>
+          pl.itemsPending && !pl.readOnly && pl.itemCount != null && pl.itemCount <= 200,
+        ).slice(0, 8);
+        for (const [index, pl] of preload.entries()) {
+          if (generation !== syncGeneration.current) return;
+          report(`Loading playlist tracks (${index + 1}/${preload.length})`, 4);
+          try {
+            const items = await live.getPlaylistItems(pl.id);
+            hydratedPlaylists[playlists.indexOf(pl)] = { ...pl, items, itemsPending: false };
+            loadedCount += items.length;
+          } catch (err) {
+            if (err instanceof SpotifyApiError && ['QUOTA_EXCEEDED', 'RATE_LIMIT', 'UNAUTHORIZED'].includes(err.code)) {
+              throw err;
             }
+            // Leave unreadable lists pending so selection can retry.
           }
         }
 

@@ -155,7 +155,7 @@ h2[id], #story, details, [data-testid=purge-vault-btn] { scroll-margin-top: 110p
 @media (max-width: 920px) {
   .studio-hero { padding: 26px }
   .studio-hero .page-actions { max-width: 64% }
-  .overview { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .overview, .grid-4:has(.kpi-tile) { grid-template-columns: repeat(2,minmax(0,1fr)) }
   .kpi-tile { min-width: 0 }
   .mobile-nav-link { font-size: .75rem; min-height: 48px }
 }
@@ -188,7 +188,6 @@ h2[id], #story, details, [data-testid=purge-vault-btn] { scroll-margin-top: 110p
   .studio-hero .power-tools { margin-top: 24px }
   .main-content { padding: 14px 12px 32px }
   .grid-2, .grid-3, .overview, .grid-4:has(.kpi-tile) { gap: 10px }
-  .grid-4:has(.kpi-tile) { grid-template-columns: repeat(2,minmax(0,1fr)) }
   .stack-lg { gap: 22px }
   .card, .kpi-tile { padding: 14px }
   .kpi-tile { overflow-wrap: anywhere; padding: 12px }
@@ -284,7 +283,12 @@ h2[id], #story, details, [data-testid=purge-vault-btn] { scroll-margin-top: 110p
   .grid-sidebar:not([data-tool=curator]) > aside { display: none }
   .mobile-playlist { display: grid; gap: 7px; min-width: 0 }
   .mobile-playlist select { width: 100%; min-width: 0 }
-  .tabs[aria-label="Workbench sections"] { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); width: 100% }
+  .tabs[aria-label="Workbench sections"], .tabs[aria-label="Ranking entity tabs"] {
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    width: 100%;
+  }
+  .tabs[aria-label="Ranking entity tabs"] .tab-btn { padding-inline: 3px }
 }
 .review-choices { max-height: min(44dvh, 390px) }
 .review-choices label { justify-content: flex-start; cursor: pointer; min-height: 55px; font-size: .94rem; overflow-wrap: anywhere }
@@ -311,6 +315,18 @@ h2[id], #story, details, [data-testid=purge-vault-btn] { scroll-margin-top: 110p
 }
 
 .mobile-shelf-toggle { display: none }
+.sync-ribbon-inner { flex-wrap: wrap; gap: 6px 20px }
+.sync-ribbon-inner > .row:last-child { flex: 1 1 160px; max-width: 320px }
+.sync-ribbon-inner .progress-track { min-width: 0 }
+.sync-ribbon-inner .font-mono { min-width: 4ch; text-align: right }
+@media (prefers-reduced-motion: no-preference) {
+  .sync-ribbon .progress-fill {
+    background-image: linear-gradient(100deg, transparent 35%, #ffffff70 50%, transparent 65%);
+    background-size: 240% 100%;
+    animation: sync-sheen 1.8s ease-in-out infinite;
+  }
+  @keyframes sync-sheen { from { background-position: 100% 0 } to { background-position: -80% 0 } }
+}
 .archive-help { padding: 12px 14px; border-left: 3px solid var(--accent-brand); background: var(--bg-surface-alt) }
 .archive-help summary { cursor: pointer; font-weight: 600 }
 .archive-help ol { padding-left: 20px; margin: 12px 0 }

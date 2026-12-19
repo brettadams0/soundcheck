@@ -259,7 +259,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <span>{syncProgress.stage}</span>
             </div>
             <div className="row" style={{ gap: 10, minWidth: 160 }}>
-              <div className="progress-track flex-1" style={{ width: 120 }}>
+              <div className="progress-track flex-1" style={{ width: 120 }} role="progressbar"
+                aria-label="Spotify library sync" aria-valuenow={syncPct}>
                 <div className="progress-fill ok" style={{ width: `${syncPct}%` }} />
               </div>
               <span className="font-mono text-xs muted">{syncPct}%</span>

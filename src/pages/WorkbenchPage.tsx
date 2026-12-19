@@ -177,7 +177,7 @@ export const WorkbenchPage: React.FC = () => {
   const unavailable = useMemo(() => findUnavailableItems(library), [library]);
   const hygiene = useMemo(() => auditArtistsAndAlbums(library, streams), [library, streams]);
   const perfectFits = useMemo(
-    () => (tab === 'recommend' && selectedPlaylist ? recommendPerfectFitMusic(selectedPlaylist, library, streams) : []),
+    () => (tab === 'recommend' && selectedPlaylist && !selectedPlaylist.itemsPending ? recommendPerfectFitMusic(selectedPlaylist, library, streams) : []),
     [tab, selectedPlaylist, library, streams],
   );
 
@@ -583,7 +583,7 @@ export const WorkbenchPage: React.FC = () => {
 
           <input type="search" aria-label="Search playlists" className="input" value={playlistQuery}
             placeholder="Search playlists" onChange={event => setPlaylistQuery(event.target.value)} />
-          {!visiblePlaylists.length && <p className="text-sm muted" role="status">No playlists in this selection.</p>}
+          {!visiblePlaylists.length && <p className="text-sm muted" role="status">{playlistQuery.trim() ? 'No playlists match your search.' : 'No playlists in this selection.'}</p>}
           <div className="data-list" style={{ maxHeight: 'var(--shelf-height, 460px)', overflowY: 'auto' }}>
             {visiblePlaylists.map((pl) => {
               const health = analytics.playlistHealth.find((h) => h.playlistId === pl.id);
@@ -641,11 +641,6 @@ export const WorkbenchPage: React.FC = () => {
                 </div>
               );
             })}
-            {visiblePlaylists.length === 0 && (
-              <p className="text-xs muted" style={{ padding: '10px 4px' }}>
-                No playlists in this folder yet. Select a playlist and assign it using the folder chips.
-              </p>
-            )}
           </div>
         </aside>
 
@@ -654,7 +649,7 @@ export const WorkbenchPage: React.FC = () => {
           {selectedPlaylist?.itemsPending && !['smart', 'bridge'].includes(tab) && (
             <div className="callout">
               <div>
-                <p>Tracks for {selectedPlaylist.name} have not loaded. Spotify may restrict access to this playlist.</p>
+                <p>{selectedPlaylist.name} {selectedPlaylist.itemCount != null && <>({selectedPlaylist.itemCount.toLocaleString()} items)</>} {selectedPlaylist.readOnly ? 'is read-only. Spotify may restrict access to its tracks.' : 'needs to load before editing.'}</p>
                 <button className="range-link" disabled={!!loadingPlId} onClick={() => {
                   setLoadingPlId(selectedPlaylist.id);
                   void loadPlaylistItems(selectedPlaylist.id).finally(() => setLoadingPlId(null));
@@ -1174,7 +1169,7 @@ export const WorkbenchPage: React.FC = () => {
                   <div className="callout">
                     <div className="stack-sm flex-1">
                       <strong>{orphanedLikes.length} likes outside loaded playlists</strong>
-                      <span className="text-xs muted">Liked tracks not organized into any playlist yet.</span>
+                      <span className="text-xs muted">Unloaded playlists may already contain these songs.</span>
                     </div>
                     {orphanedLikes.length > 0 && (
                       <button
@@ -1325,7 +1320,7 @@ export const WorkbenchPage: React.FC = () => {
             </div>
           )}
 
-          {tab === 'recommend' && selectedPlaylist && (
+          {tab === 'recommend' && selectedPlaylist && !selectedPlaylist.itemsPending && (
             <section className="card stack-md">
               <div className="row-between">
                 <div>
@@ -1638,7 +1633,14 @@ export const WorkbenchPage: React.FC = () => {
                 </div>
 
                 {selectedPlaylist.id === comparePlaylist.id && <p role="status">Choose two different playlists to merge them.</p>}
-                {!diffResult && <p role="status">Both playlists need to load before you can compare or merge them.</p>}
+                {!diffResult && <div className="callout row-wrap" role="status">
+                  Both playlists need to load before you can compare or merge them.
+                  {comparePlaylist.itemsPending && comparePlaylist.id !== selectedPlaylist.id &&
+                    <button className="range-link" disabled={!!loadingPlId} onClick={() => {
+                      setLoadingPlId(comparePlaylist.id);
+                      void loadPlaylistItems(comparePlaylist.id).finally(() => setLoadingPlId(null));
+                    }}>{loadingPlId === comparePlaylist.id ? 'Loading…' : 'Load comparison tracks'}</button>}
+                </div>}
                 {diffResult && (
                   <div className="grid-3">
                     <div className="callout" style={{ flexDirection: 'column' }}>

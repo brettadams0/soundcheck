@@ -39,7 +39,7 @@ Put your ZIP or JSON files directly in the ignored `local-data/` directory. Afte
 
 ## Live verification checklist
 
-1. Sign in personally. Check account identity, library counts, chart periods and podcast progress. Initial loading covers eight playlists, with additional items fetched on selection. Sync caps are 2,000 likes, 500 saved episodes, 200 playlists, 200 each of followed artists, shows and albums, and progress lookups for up to 15 shows.
+1. Sign in personally. Check account identity, library counts, chart periods and podcast progress. Initial sync preloads up to eight owned playlists of at most 200 items each. Select larger lists in Workbench to load every page before editing. Sync caps are 2,000 likes, 500 saved episodes, 200 playlists, 200 each of followed artists, shows and albums, and progress lookups for up to 15 shows.
 2. Preview stale likes with and without a recent matching archive. Check that the live-only source refuses. Compare saved dates and recent plays for several candidates. Cancel the preview.
 3. Use a disposable playlist with repeated tracks, an episode and different editions. Compare the duplicate preview to positions in Spotify. Check read-only handling on a followed playlist. Preview Workbench shuffle, sorting, reorder, recommendations, merge, split and Sonic Bridge.
 4. Preview a podcast sweep, commute queue and rule playlist. Compare the selected episodes, remaining time and track rules. Test PNG and SVG downloads privately.

@@ -127,6 +127,7 @@ export interface Playlist {
   coverDataUrl?: string;
   items: PlaylistItem[];
   itemsPending?: boolean;
+  itemCount?: number;
   spotifyUrl: string;
 }
 
