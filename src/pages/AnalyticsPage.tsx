@@ -50,6 +50,8 @@ export const AnalyticsPage: React.FC = () => {
   const [historyType, setHistoryType] = useState<'all' | 'music' | 'podcast'>('all');
 
   const isLiveApiOnly = dataMode === 'live' && liveAnalyticsScope === 'live_api';
+  const missingSample = isLiveApiOnly && !analytics.totalStreams;
+  const showMusicCharts = !isLiveApiOnly || analytics.musicMinutes > 0;
   const livePodcastPlayCount = analytics.podcastAnalytics.completionFunnel[0]?.count ?? 0;
   const livePodcastNote = isLiveApiOnly
     ? livePodcastPlayCount > 0
@@ -251,7 +253,9 @@ export const AnalyticsPage: React.FC = () => {
       )}
 
       {/* KPI Strip */}
-      <section className="grid-4" aria-label="Key listening metrics">
+      {missingSample ? (
+        <p className="callout text-sm">Recent listening is unavailable for this selection. Spotify rankings can still appear without recent plays.</p>
+      ) : <section className="grid-4" aria-label="Key listening metrics">
         <div className="kpi-tile">
           <span className="section-label">{isLiveApiOnly ? 'Estimated time' : 'Total listening'}</span>
           <span className="kpi-value">
@@ -312,7 +316,7 @@ export const AnalyticsPage: React.FC = () => {
           </span>
           </>}
         </div>
-      </section>
+      </section>}
 
       {/* Top Charts */}
       <section className="card stack-md" aria-labelledby="rankings-heading">
@@ -457,7 +461,7 @@ export const AnalyticsPage: React.FC = () => {
       </section>
 
       {/* 24h Polar Clock + Streaks/Binge/Devices */}
-      <section className="grid-2">
+      {showMusicCharts && <section className="grid-2">
         <div className="card stack-md">
           <div>
             <h2 className="card-title">24-hour listening clock · UTC</h2>
@@ -515,16 +519,16 @@ export const AnalyticsPage: React.FC = () => {
             ))}
           </div>}
         </div>
-      </section>
+      </section>}
 
       {/* 52-Week Activity Calendar */}
-      <section className="card stack-md">
+      {showMusicCharts && <section className="card stack-md">
         <div>
           <h2 className="card-title">52-week listening calendar</h2>
           <p className="card-subtitle">{isLiveApiOnly ? 'Recent tracks only. Blank days can be outside the sample.' : 'Daily minutes logged over the last year'}</p>
         </div>
         <ActivityHeatmap cells={analytics.heatmap} />
-      </section>
+      </section>}
 
       {/* Most Skipped Yet Liked + Forgotten Obsessions */}
       {!isLiveApiOnly && <section className="grid-2">
@@ -613,7 +617,7 @@ export const AnalyticsPage: React.FC = () => {
       </section>}
 
       {/* Genre Streamgraph + Decade Timeline */}
-      <section className="grid-2">
+      {showMusicCharts && <section className="grid-2">
         <div className="card stack-md">
           <div>
             <h2 className="card-title">Genre evolution</h2>
@@ -632,10 +636,10 @@ export const AnalyticsPage: React.FC = () => {
           </div>
           <EraTimeline decades={analytics.eraTimeline} listeningAge={analytics.listeningAge} />
         </div>
-      </section>
+      </section>}
 
       {/* 6-Axis Sonic Profile + Obscurity Iceberg */}
-      <section className="grid-2">
+      {showMusicCharts && <section className="grid-2">
         <div className="card stack-md">
           <div>
             <h2 className="card-title">6-axis sonic profile</h2>
@@ -657,7 +661,7 @@ export const AnalyticsPage: React.FC = () => {
             onSelectArtist={(id) => openEntity({ type: 'artist', id })}
           />
         </div>
-      </section>
+      </section>}
 
       {/* Compare Two Years + On This Day Time Capsule */}
       {!isLiveApiOnly && <EraCompareCard streams={streams} />}

@@ -50,6 +50,8 @@ test('Spotify rankings work during sync and older likes use save dates only', as
   }
   const likes = page.getByTestId('saved-songs');
   await expect(likes).toBeVisible();
+  await expect(page.getByText(/Recent listening is unavailable/)).toBeVisible();
+  await expect(page.getByText('Music only')).toHaveCount(0);
   await expect(ranks.getByText('4 weeks')).toHaveAttribute('aria-pressed', 'true');
   await expect(likes.getByRole('combobox')).toHaveValue('2015');
   await likes.getByText('Next').click();
@@ -62,6 +64,9 @@ test('Spotify rankings work during sync and older likes use save dates only', as
   expect((await new AxeBuilder({ page }).include('[data-testid="saved-songs"]').analyze()).violations.map(v => v.id)).toEqual([]);
   await page.getByRole('button', { name: 'Open analytics' }).click();
   await expect(page.getByTestId('range-30d')).toHaveClass(/active/);
+  await expect(page.getByText(/Recent listening is unavailable/)).toBeVisible();
+  await expect(page.getByText('Biggest day')).toHaveCount(0);
+  await expect(page.getByText(/Track short_term/).first()).toBeVisible();
   await expect(page.getByTestId('live-scope-banner')).not.toContainText('ZIP');
   expect(topRequests).toHaveLength(6);
   expect(new Set(topRequests).size).toBe(6);

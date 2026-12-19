@@ -88,6 +88,7 @@ export const HomePage: React.FC = () => {
   } = useSoundcheck();
 
   const isLiveApiOnly = dataMode === 'live' && liveAnalyticsScope === 'live_api';
+  const missingSample = isLiveApiOnly && !analytics.totalStreams;
 
   const avgHealth =
     analytics.playlistHealth.length > 0
@@ -239,7 +240,12 @@ export const HomePage: React.FC = () => {
             {isLiveApiOnly ? 'Spotify' : dataMode === 'sample' ? 'Practice' : 'Export'} · {isLiveApiOnly ? 'Up to 50 tracks + episode progress' : ({ '30d': '30 days', '6m': '6 months', '1y': '1 year', all: 'All time' })[dateRange]}{contentFilter !== 'all' && ' · ' + contentFilter} <ArrowRight size={15} />
           </button>
         </div>
-        <div className="grid-4 overview" aria-label="Listening overview metrics">
+        {missingSample ? (
+          <p className="callout text-sm" data-testid="home-podcast-api-note">
+            Recent listening is unavailable for this selection. Spotify rankings are separate from play history.
+            {library.followedShows.length > 0 && ' The Spotify API has no play history for podcasts.'}
+          </p>
+        ) : <div className="grid-4 overview" aria-label="Listening overview metrics">
         <div className="kpi-tile">
           <span className="section-label">{isLiveApiOnly ? 'Estimated time' : 'Total listening'}</span>
           <span className="kpi-value">
@@ -291,7 +297,7 @@ export const HomePage: React.FC = () => {
           </span>
           {analytics.musicMinutes > 0 && <span className="kpi-meta">{analytics.obscurityIndex}% of music beyond your top five artists</span>}
         </div>
-        </div>
+        </div>}
       </section>
 
       {/* Six Quick Actions */}
@@ -478,7 +484,7 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* Pinned Playlists & Listening Profile */}
-      <section className="grid-2">
+      <section className={missingSample ? 'stack-md' : 'grid-2'}>
         <div className="card stack-md">
           <div className="row-between row-wrap">
             <div>
@@ -524,7 +530,7 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="card stack-md">
+        {!missingSample && <div className="card stack-md">
           <div className="row-between">
             <div>
               <h2 className="card-title">{persona.archetype}</h2>
@@ -545,7 +551,7 @@ export const HomePage: React.FC = () => {
               <strong>Top stat:</strong> {persona.receipts[0]?.value} — {persona.receipts[0]?.note}
             </p>
           </div>
-        </div>
+        </div>}
       </section>
     </div>
   );
