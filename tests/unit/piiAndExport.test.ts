@@ -227,7 +227,7 @@ describe('PII Sanitization & 2015–2022 Skip Heuristic', () => {
     expect(parsed.library.followedShows.length).toBe(2);
 
     const tthShow = parsed.library.followedShows.find((s) => s.name === 'Twenty Thousand Hertz');
-    expect(tthShow?.lastReleaseDate).toBe('2026-10-10T09:00:00Z'); // latest, not oldest!
+    expect(tthShow?.lastReleaseDate).toBe(''); // Listening dates cannot establish release dates.
     expect(tthShow?.totalEpisodes).toBe(2);
 
     const loopsEp = parsed.library.savedEpisodes.find((e) => e.uri === 'spotify:episode:ep_loops');
@@ -236,7 +236,8 @@ describe('PII Sanitization & 2015–2022 Skip Heuristic', () => {
 
     const ddShow = parsed.library.followedShows.find((s) => s.name === 'Darknet Diaries');
     expect(ddShow).toBeDefined();
-    expect(ddShow?.lastReleaseDate).toBe('2026-11-06T09:05:30Z');
+    expect(ddShow?.lastReleaseDate).toBe('');
+    expect(loopsEp?.releaseDate).toBe('');
 
     const analytics = computeAnalytics(parsed.streams, parsed.library, 'all', 'all');
     expect(analytics.podcastMinutes).toBe(94); // (600+1200+1080+2700+30)s = 5610s = 93.5m -> 94m

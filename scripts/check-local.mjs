@@ -66,6 +66,10 @@ try {
         return 'blocked or no matches, check source coverage';
       }
       await id('wizard-next-btn').click();
+      if (await id('wizard-next-btn').isDisabled()) {
+        await page.keyboard.press('Escape');
+        return 'no eligible items';
+      }
       await id('wizard-next-btn').click();
       if (await id('wizard-finish-btn').isDisabled()) {
         await page.keyboard.press('Escape');

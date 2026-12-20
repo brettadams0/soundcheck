@@ -22,7 +22,7 @@ export const PolarClock: React.FC<PolarClockProps> = ({ data, peakHour, label })
         viewBox="0 0 300 300"
         className="chart-svg"
         style={{ maxWidth: 300, margin: '0 auto' }}
-        role="img"
+        role="group"
         aria-label={`24-hour polar listening clock, peak at ${peakHour}:00`}
       >
         {[0.33, 0.66, 1].map((ring) => (
@@ -63,14 +63,15 @@ export const PolarClock: React.FC<PolarClockProps> = ({ data, peakHour, label })
             <g
               key={slot.hour}
               tabIndex={0}
-              role="button"
+              role="img"
               aria-label={`${String(slot.hour).padStart(2, '0')}:00 — ${slot.musicMin}m music, ${slot.podcastMin}m podcasts`}
               className="chart-interactive-wedge"
+              onClick={() => setHoverHour(slot.hour)}
               onMouseEnter={() => setHoverHour(slot.hour)}
               onMouseLeave={() => setHoverHour(null)}
               onFocus={() => setHoverHour(slot.hour)}
               onBlur={() => setHoverHour(null)}
-              style={{ cursor: 'pointer', outline: 'none' }}
+              style={{ cursor: 'pointer', outlineOffset: 3 }}
             >
               {slot.musicMin > 0 && (
                 <path

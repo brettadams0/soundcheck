@@ -7,7 +7,6 @@ import {
   Info,
   ListPlus,
   Trash2,
-  Upload,
   UserMinus,
 } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
@@ -37,7 +36,6 @@ export const PodcastsPage: React.FC = () => {
     liveAnalyticsData,
     requestMutation,
     openEntity,
-    navigate,
   } = useSoundcheck();
 
   const sourceTracks = playlistSource(library);
@@ -48,12 +46,12 @@ export const PodcastsPage: React.FC = () => {
     ? podcastPlaysCount > 0
       ? 'Time estimates use saved episode progress. Spotify doesn’t report when or how often you listened.'
       : missingResumeScope
-        ? 'Spotify’s live API does not expose podcast play history, and this session did not receive episode progress yet. Sign out and sign in again to grant playback-position access, or upload a Spotify Export ZIP for full history.'
-        : 'Spotify’s live Web API does not provide podcast play history. Upload a Spotify Export ZIP to track full podcast plays, minutes, and shows.'
+        ? 'No episode progress was returned. Episodes with unknown progress stay out of automatic cleanup.'
+        : 'Browse saved episodes and followed shows. Progress appears when Spotify supplies it.'
     : undefined;
 
   const [tab, setTab] = useState<PodcastTab>('sweeper');
-  const [bucketFilter, setBucketFilter] = useState<'all' | 'finished' | 'abandoned' | 'stale' | 'inProgress' | 'unplayed'>('all');
+  const [bucketFilter, setBucketFilter] = useState<'all' | 'finished' | 'abandoned' | 'stale' | 'inProgress' | 'unplayed' | 'unknown'>('all');
   const [selectedUris, setSelectedUris] = useState<Set<string>>(new Set());
 
   const [commuteMinutes, setCommuteMinutes] = useState(45);
@@ -93,6 +91,7 @@ export const PodcastsPage: React.FC = () => {
     if (bucketFilter === 'abandoned') return buckets.abandoned;
     if (bucketFilter === 'stale') return buckets.staleOver6Mo;
     if (bucketFilter === 'inProgress') return buckets.inProgress;
+    if (bucketFilter === 'unknown') return buckets.unknown;
     if (bucketFilter === 'unplayed') return buckets.unplayed;
     return library.savedEpisodes;
   }, [bucketFilter, buckets, library.savedEpisodes]);
@@ -213,8 +212,7 @@ export const PodcastsPage: React.FC = () => {
               <span className="text-xs muted">{livePodcastNote}</span>
             </div>
           </div>
-          <div className="row-wrap">
-            {hasExportVault ? (
+          {hasExportVault && (
               <button
                 type="button"
                 className="btn btn-sm btn-podcast"
@@ -222,34 +220,28 @@ export const PodcastsPage: React.FC = () => {
               >
                 Use Export History
               </button>
-            ) : (
-              <button type="button" className="btn btn-sm" onClick={() => navigate('/data')}>
-                <Upload size={13} />
-                Upload Export ZIP
-              </button>
-            )}
-          </div>
+          )}
         </div>
       )}
 
       <section className="grid-4" aria-label="Podcast overview metrics" data-testid="podcast-kpi-strip">
         <div className="kpi-tile">
-          <span className="section-label">Podcast listening</span>
+          <span className="section-label">{isLiveApiOnly ? 'Estimated progress' : 'Podcast listening'}</span>
           <span className="kpi-value" style={{ color: 'var(--accent-podcast)' }}>
-            {isLiveApiOnly && podcastPlaysCount === 0 ? 'Not in API' : formatMinutesHuman(analytics.podcastMinutes)}
+            {isLiveApiOnly && podcastPlaysCount === 0 ? 'Unavailable' : formatMinutesHuman(analytics.podcastMinutes)}
           </span>
           <span className="kpi-meta">
             {isLiveApiOnly
               ? podcastPlaysCount > 0
                 ? `${formatNumber(podcastPlaysCount)} episodes with resume progress`
-                : 'Export ZIP needed for play time'
+                : 'No listening progress to display'
               : `${formatNumber(podcastPlaysCount)} plays logged`}
           </span>
         </div>
         <div className="kpi-tile">
-          <span className="section-label">Shows</span>
+          <span className="section-label">{isLiveApiOnly ? 'Shows with progress' : 'Shows played'}</span>
           <span className="kpi-value">
-            {formatNumber(Math.max(analytics.uniqueShows, library.followedShows.length))}
+            {formatNumber(analytics.uniqueShows)}
           </span>
           <span className="kpi-meta">
             {library.followedShows.length} {dataMode === 'export' ? 'imported' : 'followed'} · {analytics.uniqueShows} {isLiveApiOnly ? 'with progress' : 'with plays'}
@@ -263,7 +255,7 @@ export const PodcastsPage: React.FC = () => {
           </span>
         </div>
         <div className="kpi-tile">
-          <span className="section-label">Top show</span>
+          <span className="section-label">{analytics.topShows.length ? 'Top show' : 'Followed show'}</span>
           <span
             className="kpi-value truncate"
             style={{ fontSize: '1.05rem', fontFamily: 'var(--font-sans)', fontWeight: 600 }}
@@ -272,7 +264,7 @@ export const PodcastsPage: React.FC = () => {
           </span>
           <span className="kpi-meta">
             {analytics.topShows[0]
-              ? `${formatMinutesHuman(analytics.topShows[0].minutes)} · ${analytics.topShows[0].streams} plays`
+              ? `${formatMinutesHuman(analytics.topShows[0].minutes)} · ${analytics.topShows[0].streams} ${isLiveApiOnly ? 'episodes' : 'plays'}`
               : library.followedShows[0]
                 ? 'Followed show (no API play history)'
                 : 'No podcast shows yet'}
@@ -280,6 +272,7 @@ export const PodcastsPage: React.FC = () => {
         </div>
       </section>
 
+      <h2 className="sr-only">Podcast progress and backlog</h2>
       <PodcastCharts podcast={analytics.podcastAnalytics} liveApiNote={livePodcastNote} />
 
       {tab === 'sweeper' && (
@@ -287,7 +280,7 @@ export const PodcastsPage: React.FC = () => {
           <div className="row-between" style={{ flexWrap: 'wrap' }}>
             <div>
               <h2 className="card-title">Batch Episode Sweeper</h2>
-              <p className="card-subtitle">Resume-point aware cleanup for Your Episodes</p>
+              <p className="card-subtitle">{dataMode === 'export' ? 'Imported episodes include past plays. Completion and remaining time are estimates.' : 'Finished uses the completion flag. Review entries under 10% or over 90% separately.'} Age refers to release date. Unknown progress is excluded from automatic sweeps.</p>
             </div>
 
             <div className="row-wrap">
@@ -305,9 +298,9 @@ export const PodcastsPage: React.FC = () => {
                 type="button"
                 className="btn btn-sm"
                 disabled={buckets.abandoned.length === 0}
-                onClick={() => sweepEpisodes('Abandoned Episodes (<10% / >90%)', buckets.abandoned.map((e) => e.uri))}
+                onClick={() => sweepEpisodes('Partial episodes (<10% / >90%)', buckets.abandoned.map((e) => e.uri))}
               >
-                Sweep Abandoned ({buckets.abandoned.length})
+                Review partial ({buckets.abandoned.length})
               </button>
               <button
                 type="button"
@@ -337,9 +330,10 @@ export const PodcastsPage: React.FC = () => {
                 [
                   ['all', `All (${library.savedEpisodes.length})`],
                   ['finished', `Finished (${buckets.finished.length})`],
-                  ['abandoned', `Abandoned (${buckets.abandoned.length})`],
+                  ['abandoned', `Partial (${buckets.abandoned.length})`],
                   ['stale', `>6 Months (${buckets.staleOver6Mo.length})`],
                   ['inProgress', `In Progress (${buckets.inProgress.length})`],
+                  ['unknown', `Unknown (${buckets.unknown.length})`],
                   ['unplayed', `Unplayed (${buckets.unplayed.length})`],
                 ] as const
               ).map(([key, lbl]) => (
@@ -393,7 +387,7 @@ export const PodcastsPage: React.FC = () => {
                       </button>
                       <div className="text-xs muted">
                         {ep.showName} · {formatRelativeDays(ep.releaseDate)} ·{' '}
-                        {ep.resumePoint.fullyPlayed ? 'Completed' : `${Math.round(remMs / 60_000)}m left`}
+                        {ep.hasResumePoint === false ? 'Progress unavailable' : ep.resumePoint.fullyPlayed ? 'Completed' : `${Math.round(remMs / 60_000)}m left`}
                       </div>
                       <div className="progress-track" style={{ maxWidth: 220, height: 5, marginTop: 5 }}>
                         <div className="progress-fill podcast" style={{ width: `${pct}%` }} />
@@ -411,7 +405,7 @@ export const PodcastsPage: React.FC = () => {
                             : 'badge-podcast'
                       }`}
                     >
-                      {ep.resumePoint.fullyPlayed ? '100% Done' : `${pct}%`}
+                      {ep.hasResumePoint === false ? '—' : ep.resumePoint.fullyPlayed ? '100% Done' : `${pct}%`}
                     </span>
                     <SpotifyLink uri={ep.uri} title={`${ep.name} by ${ep.showName}`} />
                   </div>
@@ -487,7 +481,7 @@ export const PodcastsPage: React.FC = () => {
             <div>
               <h2 className="card-title">Commute Duration Packer</h2>
               <p className="card-subtitle">
-                Partly played episodes count only the time you have left.
+                Partly played episodes count only the time left. Unknown progress counts the full duration.
               </p>
             </div>
             <button
@@ -601,7 +595,7 @@ export const PodcastsPage: React.FC = () => {
           <div className="row-between" style={{ flexWrap: 'wrap' }}>
             <div>
               <h2 className="card-title">Followed Shows &amp; Dormancy Manager</h2>
-              <p className="card-subtitle">Shows with no new release or play in 180+ days</p>
+              <p className="card-subtitle">Dormant shows have a known release at least 180 days old and no newer play in your history. Live progress has no listening date.</p>
             </div>
             {dormantShows.length > 0 && (
               <button
@@ -611,7 +605,7 @@ export const PodcastsPage: React.FC = () => {
                   requestMutation(
                     {
                       title: `Unfollow ${dormantShows.length} dormant shows`,
-                      summary: 'Unfollow shows with no new release or listen in 180+ days.',
+                      summary: 'Review shows whose latest known release is at least 180 days old.',
                       targetName: 'Followed Shows',
                       warnings: [],
                       actionType: 'unfollow_dormant_shows',
@@ -648,13 +642,13 @@ export const PodcastsPage: React.FC = () => {
                       {row.show.name}
                     </button>
                     <div className="text-xs muted">
-                      {row.show.publisher} · {row.show.category} · Last episode {row.daysSinceRelease}d ago
+                      {row.show.publisher} · {row.show.category} · {row.daysSinceRelease === null ? 'Release date unavailable' : `Last episode ${row.daysSinceRelease}d ago`}
                     </div>
                   </div>
                 </div>
                 <div className="row">
                   <span className={`badge ${row.isDormant ? 'badge-warn' : 'badge-ok'}`}>
-                    {row.isDormant ? 'Dormant' : 'Active'}
+                    {row.daysSinceRelease === null ? 'Unknown' : row.isDormant ? 'Dormant' : 'Active'}
                   </span>
                 </div>
               </div>
@@ -671,7 +665,7 @@ export const PodcastsPage: React.FC = () => {
           <div>
             <h2 className="card-title">Recommended next episodes</h2>
             <p className="card-subtitle">
-              Ranked by show completion rate, episode length fit, and recent release date.
+              Suggested from your saved episodes using length, position, release date and available history.
             </p>
           </div>
           <div className="data-list">

@@ -28,14 +28,11 @@ export function Welcome() {
       </div>
       <div className="welcome-copy">
         <h1 id="welcome-title">Your listening,<br /><em>in detail.</em></h1>
-        <p>Explore the songs and podcasts you come back to, find duplicate tracks and tidy up your playlists.</p>
+        <p>See your top tracks and artists over four weeks, six months or about a year. Revisit old likes and tidy up playlists.</p>
         <div className="welcome-actions">
           <button type="button" className="btn btn-ink" disabled={isImporting}
             data-testid="home-signin-spotify-btn" onClick={() => void signInWithSpotify()}>
             Sign in with Spotify <ArrowUpRight size={19} />
-          </button>
-          <button type="button" className="btn" disabled={isImporting} onClick={() => picker.current?.click()}>
-            <Upload size={17} /> {isImporting ? 'Loading…' : 'Import Spotify export'}
           </button>
           <input ref={picker} hidden type="file" multiple accept=".zip,.json" data-testid="export-file-input"
             aria-label="Choose Spotify export" onChange={event => {
@@ -45,17 +42,22 @@ export function Welcome() {
         </div>
         {isImporting && <p role="status">Large archives can take a moment.</p>}
         {(importError || auth.errorMessage) && <p role="alert">{importError || auth.errorMessage}</p>}
+        {auth.status === 'error' && auth.refreshToken && (
+          <button className="range-link" onClick={() => window.location.reload()}>Retry Spotify sync</button>
+        )}
         {hasExportVault && <button className="range-link" onClick={() => void switchDataMode('export')}>Reopen saved export</button>}
-        <div className="privacy-note"><LockKeyhole size={15} /> Imported files stay in this browser.</div>
+        <div className="privacy-note"><LockKeyhole size={15} /> Signing in leaves your library unchanged.</div>
         <button className="range-link practice-link" disabled={isImporting}
           onClick={() => void switchDataMode('sample')} data-testid="try-library">
           <Disc3 size={18} /> Explore a practice library <ArrowUpRight size={15} />
         </button>
         <details>
-          <summary>Which option should I use? <ChevronDown size={17} /></summary>
-          <p>Try the tools with a fictional library. Practice edits disappear when you leave or reload.</p>
-          <p>Sign in to review your library and edit playlists. Spotify provides up to 50 recent music plays and some episode progress.</p>
-          <p>For full listening stats, request Extended Streaming History in <a target="_blank" rel="noreferrer" href="https://www.spotify.com/account/privacy/">Spotify privacy settings</a>. Drop the ZIP or JSON files here. Edits to an import stay local.</p>
+          <summary>Connection settings and other options <ChevronDown size={17} /></summary>
+          <p>Spotify provides rankings, recent music and available episode progress. Practice mode uses a fictional library.</p>
+          <p>Already have an export? Your files and edits stay in this browser.</p>
+          <button type="button" className="btn" disabled={isImporting} onClick={() => picker.current?.click()}>
+            <Upload size={17} /> {isImporting ? 'Loading…' : 'Import Spotify export'}
+          </button>
           <button type="button" className="range-link" onClick={() => navigate('/data')}>Connection settings <ArrowUpRight size={15} /></button>
         </details>
       </div>

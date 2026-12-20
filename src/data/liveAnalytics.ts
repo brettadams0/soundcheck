@@ -21,8 +21,7 @@ export function dateRangeToSpotifyTimeRange(range: DateRangeKey): LiveTopRange {
 export function getLiveRangeLabel(range: DateRangeKey): string {
   if (range === '30d') return '4 weeks';
   if (range === '6m') return '6 months';
-  if (range === '1y') return 'All time';
-  return 'All time';
+  return 'About a year';
 }
 
 /**
@@ -80,7 +79,7 @@ export function buildLiveAnalyticsStreams(
   library: LibrarySnapshot,
 ): StreamEvent[] {
   const events: StreamEvent[] = [];
-  const nowMs = Date.now();
+
   const seenRecentKeys = new Set<string>();
   const seenRecentEpisodeUris = new Set<string>();
 
@@ -88,7 +87,9 @@ export function buildLiveAnalyticsStreams(
   // (Spotify returns music tracks here; episode branch is defensive.)
   for (let idx = 0; idx < liveData.recentlyPlayed.length; idx++) {
     const entry = liveData.recentlyPlayed[idx]!;
-    const ts = entry.playedAt || new Date(nowMs - idx * 240_000).toISOString();
+    const instant = Date.parse(entry.playedAt);
+    if (!Number.isFinite(instant)) continue;
+    const ts = new Date(instant).toISOString();
 
     if (entry.episode) {
       const ep = entry.episode;
@@ -123,7 +124,7 @@ export function buildLiveAnalyticsStreams(
     events.push({
       id: `live_rp_${idx}_${entry.track.id}`,
       ts,
-      msPlayed: Math.max(30_000, entry.track.durationMs || 210_000),
+      msPlayed: Math.max(0, entry.track.durationMs),
       contentType: 'music',
       uri: entry.track.uri,
       trackName: entry.track.name,
@@ -174,13 +175,10 @@ export function buildLiveAnalyticsStreams(
   let epIdx = 0;
   for (const ep of candidateEpisodes.values()) {
     const playedMs = episodePlayedMs(ep);
-    if (playedMs < 30_000) continue;
+    if (playedMs <= 0) continue;
 
-    const tsSource = ep.addedAt || ep.releaseDate;
-    const parsedMs = tsSource ? new Date(tsSource).getTime() : NaN;
-    const ts = Number.isNaN(parsedMs)
-      ? new Date(nowMs).toISOString()
-      : new Date(Math.min(nowMs, parsedMs)).toISOString();
+    // Spotify provides a position, never a play timestamp. Keep progress out of calendars.
+    const ts = '';
 
     events.push({
       id: `live_ep_${epIdx}_${ep.id}`,
@@ -194,7 +192,7 @@ export function buildLiveAnalyticsStreams(
       reasonStart: 'playbtn',
       reasonEnd: ep.resumePoint.fullyPlayed ? 'trackdone' : 'endplay',
       shuffle: false,
-      skipped: !ep.resumePoint.fullyPlayed && ep.durationMs > 0 && playedMs < ep.durationMs * 0.15,
+      skipped: false,
       durationMs: ep.durationMs,
     });
     epIdx++;

@@ -37,8 +37,7 @@ export const DataPage: React.FC = () => {
     syncProgress,
     liveAnalyticsScope,
     setLiveAnalyticsScope,
-    musicBrainzEnabled,
-    setMusicBrainzEnabled,
+    library,
     pushToast,
   } = useSoundcheck();
 
@@ -88,7 +87,7 @@ export const DataPage: React.FC = () => {
         <div>
           <h1 className="page-title">Data &amp; Spotify Connection</h1>
           {uxMode === 'guided' ? (
-            <p className="page-subtitle" data-testid="guided-hint">Connect Spotify to edit playlists. Upload an export for detailed play history.</p>
+            <p className="page-subtitle" data-testid="guided-hint">Manage your Spotify connection, refresh your library and review data access.</p>
           ) : (
             <div className="power-tools" data-testid="power-tools">
               <strong>Power</strong>
@@ -103,7 +102,7 @@ export const DataPage: React.FC = () => {
             type="button"
             className={`btn btn-sm ${dataMode === 'live' ? 'btn-spotify' : ''}`}
             onClick={() => void switchDataMode('live')}
-            disabled={auth.status !== 'connected'}
+            disabled={auth.status !== 'connected' || isSyncingLive || dataMode === 'live'}
           >
             Live Spotify
           </button>
@@ -161,7 +160,7 @@ export const DataPage: React.FC = () => {
               <div className="stack-sm">
                 <strong>Spotify app allowlist limit</strong>
                 <p className="text-xs">
-                  This app is in Spotify development mode, so only allowlisted accounts can sign in directly. You can upload your Spotify export ZIP next door (works for anyone) or plug in your own free Spotify Client ID below.
+                  Spotify denied access. Check that your account is allowed to use this app and that it has the required permissions. If you have your own Spotify app, you can connect its client ID below.
                 </p>
               </div>
             </div>
@@ -288,6 +287,16 @@ export const DataPage: React.FC = () => {
             Choose your Spotify account data and Extended Streaming History together to include likes, playlists and plays. Each import replaces the previous local archive.
           </p>
 
+          <details className="archive-help text-sm">
+            <summary>How to check older likes</summary>
+            <ol>
+              <li>Request <strong>Extended streaming history</strong> in <a href="https://www.spotify.com/account/privacy/" target="_blank" rel="noreferrer">Spotify privacy settings</a>.</li>
+              <li>When your download arrives, drop the complete ZIP here, or select all audio history JSON files together.</li>
+              <li>Stay signed in to use your saved dates. Check that this is the same account, then open Review old likes. A recent matching archive must cover the window you choose.</li>
+            </ol>
+            <p>Importing files alone never changes Spotify. Review individual matches before confirming any removal.</p>
+          </details>
+
           <div
             className={`dropzone ${dragging ? 'dragging' : ''}`}
             onDragOver={(e) => {
@@ -313,7 +322,7 @@ export const DataPage: React.FC = () => {
           >
             <FileArchive size={26} style={{ color: 'var(--accent-podcast)', marginBottom: 8 }} />
             <div style={{ fontWeight: 600 }}>
-              {isImporting ? 'Reading files in a Web Worker…' : 'Drop Spotify ZIP or JSON files here'}
+              {isImporting ? 'Reading your archive in this browser…' : 'Drop Spotify ZIP or JSON files here'}
             </div>
             <div className="text-xs muted" style={{ marginTop: 4 }}>
               Parsed locally · Never uploaded · PII stripped before saving
@@ -323,7 +332,7 @@ export const DataPage: React.FC = () => {
               type="file"
               accept=".zip,.json"
               multiple
-              className="sr-only"
+              hidden
               onChange={(e) => {
                 handleFiles(e.target.files);
                 e.target.value = '';
@@ -393,20 +402,17 @@ export const DataPage: React.FC = () => {
 
         <div className="card stack-md">
           <div>
-            <h2 className="card-title">MusicBrainz ISRC lookup</h2>
-            <p className="card-subtitle">Optional tag enrichment</p>
+            <h2 className="card-title">What your library covers</h2>
+            <p className="card-subtitle">Recording codes and listening estimates</p>
           </div>
+          {dataMode === 'live' && <>
+            <p className="text-sm">{formatNumber(library.likedTracks.length)} likes · {library.playlists.filter(p => !p.itemsPending).length} of {library.playlists.length} playlists loaded · {library.savedEpisodes.length} saved episodes</p>
+            <p className="text-sm muted">Sync reads up to 2,000 likes, 500 episodes and 200 each of playlists, albums, artists and shows. It checks recent episodes for up to 15 shows. Select a playlist in Workbench to load its tracks when available.</p>
+          </>}
           <p className="text-sm muted">
-            Soundcheck estimates sonic profiles locally from genre tags, release era, and track length. Enable optional public MusicBrainz lookups if you want extra genre tags for unlabelled tracks.
+            Duplicate checks use Spotify IDs and any recording codes (ISRCs) in your data. Similar titles are optional. No third-party lookup is needed.
           </p>
-          <label className="row" style={{ cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={musicBrainzEnabled}
-              onChange={(e) => setMusicBrainzEnabled(e.target.checked)}
-            />
-            <span className="text-sm">Enable optional MusicBrainz ISRC metadata lookup</span>
-          </label>
+          <p className="text-sm muted">Genre, sound and listening age are estimates from metadata and listening patterns. Soundcheck does not analyze audio.</p>
         </div>
       </section>
     </div>

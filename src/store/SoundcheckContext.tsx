@@ -11,7 +11,9 @@ import type {
   LibrarySnapshot,
   LiveAnalyticsData,
   LiveAnalyticsScope,
+  LiveRankings,
   LiveSyncProgress,
+  LiveUndo,
   RoutePath,
   StreamEvent,
   ThemeMode,
@@ -25,7 +27,7 @@ import { LiveSpotifyBackend, SpotifyApiError } from '../data/liveBackend';
 import { buildLiveAnalyticsStreams, enrichFollowedShowsFromEpisodes } from '../data/liveAnalytics';
 import { soundcheckDb } from '../data/db';
 import {
-  clearStoredAuth,
+  clearStoredAuth, ExpiredGrantError, saveTokenBundle,
   getEnvClientId,
   getSavedClientId,
   handleOAuthCallbackIfPresent,
@@ -88,14 +90,13 @@ interface SoundcheckContextValue {
   refreshLiveSync: () => Promise<void>;
   loadPlaylistItems: (playlistId: string) => Promise<void>;
   liveAnalyticsData: LiveAnalyticsData | null;
+  rankingsPreview: LiveRankings | null;
   liveAnalyticsScope: LiveAnalyticsScope;
   setLiveAnalyticsScope: (scope: LiveAnalyticsScope) => Promise<void>;
   isSyncingLive: boolean;
   syncProgress: LiveSyncProgress | null;
   livePlayback: PlaybackState | null;
 
-  musicBrainzEnabled: boolean;
-  setMusicBrainzEnabled: (v: boolean) => void;
 
   analytics: AnalyticsSummary;
   persona: AudioPersona;
@@ -187,12 +188,12 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   authRef.current = auth;
 
   const [liveAnalyticsData, setLiveAnalyticsData] = useState<LiveAnalyticsData | null>(null);
+  const [rankingsPreview, setRankingsPreview] = useState<LiveRankings | null>(null);
   const [liveAnalyticsScope, setLiveAnalyticsScopeState] = useState<LiveAnalyticsScope>('live_api');
   const [isSyncingLive, setIsSyncingLive] = useState(false);
   const [syncProgress, setSyncProgress] = useState<LiveSyncProgress | null>(null);
   const [livePlayback, setLivePlayback] = useState<PlaybackState | null>(null);
 
-  const [musicBrainzEnabled, setMusicBrainzEnabled] = useState(false);
 
   const [folders, setFolders] = useState<VirtualFolder[]>([]);
   const [pinnedPlaylistIds, setPinnedPlaylistIds] = useState<string[]>([]);
@@ -253,29 +254,54 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
+  const syncGeneration = useRef(0);
+  const clearWorkspace = useCallback(() => {
+    syncGeneration.current++;
+    backendRef.current = initialBackend;
+    setProfile(exportProfile);
+    setLibrary(emptyLibrary);
+    setStreams([]);
+    setInferences([]);
+    setImportError(null);
+    setLiveAnalyticsData(null);
+    setRankingsPreview(null);
+    setLivePlayback(null);
+    setDataMode('empty');
+    setActiveEntity(null);
+    setActiveWizardId(null);
+    setHistoryOpen(false);
+    setPendingMutation(null);
+    navigate('/');
+  }, [initialBackend, navigate]);
+
   // Proactive & 401-triggered PKCE token refresh helper
-  const performTokenRefresh = useCallback(async (sourceAuth: AuthState): Promise<string | null> => {
-    if (!sourceAuth.refreshToken || !sourceAuth.clientId) return null;
-    try {
-      const refreshed = await refreshAccessToken(sourceAuth.refreshToken, sourceAuth.clientId);
-      const nextAuth: AuthState = {
-        status: 'connected',
-        clientId: sourceAuth.clientId,
-        accessToken: refreshed.accessToken,
-        refreshToken: refreshed.refreshToken,
-        expiresAt: refreshed.expiresAt,
-      };
-      authRef.current = nextAuth;
-      setAuth(nextAuth);
-      return refreshed.accessToken;
-    } catch {
-      clearStoredAuth();
-      const cleared: AuthState = { status: 'disconnected', clientId: sourceAuth.clientId };
-      authRef.current = cleared;
-      setAuth(cleared);
+  const refreshing = useRef<Promise<string | null> | null>(null);
+  const performTokenRefresh = useCallback((source: AuthState): Promise<string | null> => {
+    if (refreshing.current) return refreshing.current;
+    const { refreshToken, clientId } = source;
+    if (!refreshToken || !clientId) return Promise.resolve(null);
+
+    // Parallel requests may all encounter the same expired token. Rotate it once.
+    refreshing.current = refreshAccessToken(refreshToken, clientId).then(bundle => {
+      if (authRef.current.refreshToken !== refreshToken) return null;
+      saveTokenBundle(bundle);
+      const connected: AuthState = { ...bundle, status: 'connected', clientId };
+      authRef.current = connected;
+      setAuth(connected);
+      return bundle.accessToken;
+    }).catch(error => {
+      if (!(error instanceof ExpiredGrantError)) throw error;
+      if (authRef.current.refreshToken === refreshToken) {
+        clearStoredAuth();
+        const cleared: AuthState = { status: 'disconnected', clientId, errorMessage: error.message };
+        authRef.current = cleared;
+        setAuth(cleared);
+        if (backendRef.current.mode === 'live') clearWorkspace();
+      }
       return null;
-    }
-  }, []);
+    }).finally(() => { refreshing.current = null; });
+    return refreshing.current;
+  }, [clearWorkspace]);
 
   const createLiveBackendInstance = useCallback(
     (initialAuth: AuthState): LiveSpotifyBackend => {
@@ -286,7 +312,8 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             const refreshed = await performTokenRefresh(cur);
             if (refreshed) return refreshed;
           }
-          return authRef.current.accessToken ?? initialAuth.accessToken ?? '';
+          if (!authRef.current.accessToken) throw new SpotifyApiError('Sign in again to reconnect.', 401, 'UNAUTHORIZED');
+          return authRef.current.accessToken;
         },
         onUnauthorized: async () => {
           return performTokenRefresh(authRef.current);
@@ -297,7 +324,37 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   );
 
   // Fast library sync (used after mutations/undo)
-  const syncFromBackend = useCallback(async (backend: ISpotifyBackend) => {
+  const syncFromBackend = useCallback(async (backend: ISpotifyBackend, change?: LiveUndo, undo = false) => {
+    // Playlist edits should not re-fetch thousands of likes, albums and episodes.
+    if (backend.mode === 'live' && change && !change.removedUris.length) {
+      const playlists = await backend.getPlaylists();
+      const previous = new Map(library.playlists.map(pl => [pl.id, pl]));
+      let mismatch = false;
+      const expected = new Map(change.orders
+        .filter(order => !undo || !change.created.includes(order.id))
+        .map(order => [order.id, undo ? order.before : order.after]));
+      if (undo && playlists.some(pl => change.created.includes(pl.id))) mismatch = true;
+      for (const pl of playlists) {
+        const order = expected.get(pl.id);
+        if (order || (pl.itemsPending && !pl.readOnly && previous.get(pl.id)?.itemsPending === false)) {
+          pl.items = await backend.getPlaylistItems(pl.id);
+          pl.itemsPending = false;
+        }
+        if (order) {
+          expected.delete(pl.id);
+          if (order.length !== pl.items.length || pl.items.some((item, i) => item.uri !== order[i])) mismatch = true;
+        }
+      }
+      if (backend === backendRef.current) {
+        const updated = { ...library, playlists };
+        setLibrary(updated);
+        if (liveAnalyticsScope === 'live_api' && liveAnalyticsData) {
+          setStreams(buildLiveAnalyticsStreams(liveAnalyticsData, updated));
+        }
+      }
+      if (mismatch || expected.size) throw new Error('Playlist order could not be verified.');
+      return;
+    }
     const [prof, likedTracks, playlists, followedShows, savedEpisodes, followedArtists, savedAlbums] =
       await Promise.all([
         backend.getProfile(),
@@ -312,12 +369,15 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const loaded = new Map(library.playlists.map(p => [p.id, p]));
       for (const pl of playlists) {
         const previous = loaded.get(pl.id);
-        if (pl.itemsPending && !pl.readOnly && !previous?.itemsPending) {
+        if (pl.itemsPending && !pl.readOnly && previous?.itemsPending === false) {
           try {
             pl.items = await backend.getPlaylistItems(pl.id);
             pl.itemsPending = false;
-          } catch {
-            pl.readOnly = true;
+          } catch (err) {
+            if (err instanceof SpotifyApiError && ['QUOTA_EXCEEDED', 'RATE_LIMIT', 'UNAUTHORIZED'].includes(err.code)) {
+              throw err;
+            }
+            // A failed read leaves this list pending, not empty.
           }
         }
       }
@@ -325,24 +385,28 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (backend !== backendRef.current) return;
     setProfile(prof);
     const updated = { catalogTracks: library.catalogTracks, likedTracks, playlists, followedShows, savedEpisodes, followedArtists, savedAlbums };
+    if (backend.mode === 'live' && liveAnalyticsData) {
+      updated.followedShows = enrichFollowedShowsFromEpisodes(followedShows, liveAnalyticsData.showEpisodes ?? []);
+      if (liveAnalyticsScope === 'live_api') setStreams(buildLiveAnalyticsStreams(liveAnalyticsData, updated));
+    }
     setLibrary(updated);
     if (backend.mode === 'export') {
       const vault = await soundcheckDb.loadExportVault();
       if (vault && backend === backendRef.current) await soundcheckDb.saveExportVault({ ...vault, library: updated });
     }
-  }, [library.catalogTracks, library.playlists]);
+  }, [library, liveAnalyticsData, liveAnalyticsScope]);
 
   // Full live Spotify hydration: profile + library + playlist tracks + live analytics streams + playback
-  const syncGeneration = useRef(0);
   const hydrateLiveAccount = useCallback(
     async (live: LiveSpotifyBackend, preferHybridIfAvailable = true) => {
       const generation = ++syncGeneration.current;
       setIsSyncingLive(true);
-      const totalSteps = 8;
+      const totalSteps = 9;
       let loadedCount = 0;
 
-      const report = (stage: string, step: number, countDelta = 0) => {
-        loadedCount += countDelta;
+      const report = (stage: string, step: number, count = loadedCount) => {
+        if (generation !== syncGeneration.current) return;
+        loadedCount = count;
         setSyncProgress({
           stage,
           completedSteps: step,
@@ -354,23 +418,27 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       try {
         report('Verifying Spotify account', 0);
         const prof = await live.getProfile();
+        if (generation !== syncGeneration.current) return;
 
+        // Keep edits locked until hydration completes. These same six lists
+        // power the read-only preview and the finished workspace.
+        report('Loading your Spotify rankings', 1);
+        const rankings = await live.getLiveRankings();
+        if (generation !== syncGeneration.current) return;
+        setRankingsPreview(rankings);
 
-        report('Loading liked songs', 1);
+        report('Loading liked songs', 2);
         const likedTracks = await live.getLikedTracks((n) =>
-          setSyncProgress({ stage: `Loading liked songs (${n})`, completedSteps: 1, totalSteps, itemsLoaded: n }),
+          report(`Loading liked songs (${n})`, 2, n),
         );
-        report('Loading playlists', 2, likedTracks.length);
+        if (generation !== syncGeneration.current) return;
+        report('Loading playlists', 3, likedTracks.length);
 
         const playlists = await live.getPlaylists((n) =>
-          setSyncProgress({
-            stage: `Loading playlists (${n})`,
-            completedSteps: 2,
-            totalSteps,
-            itemsLoaded: loadedCount + n,
-          }),
+          report(`Loading playlists (${n})`, 3, likedTracks.length + n),
         );
-        report('Loading podcasts & library', 3, playlists.length);
+        if (generation !== syncGeneration.current) return;
+        report('Loading podcasts & library', 4, likedTracks.length + playlists.length);
 
         const [followedShows, savedEpisodes, followedArtists, savedAlbums] = await Promise.all([
           live.getFollowedShows(),
@@ -380,32 +448,28 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         ]);
         report(
           'Loading playlist tracks',
-          4,
-          followedShows.length + savedEpisodes.length + followedArtists.length + savedAlbums.length,
+          5,
+          loadedCount + followedShows.length + savedEpisodes.length + followedArtists.length + savedAlbums.length,
         );
 
-        // Hydrate tracks for the first 8 playlists that don't include inline items
+        // Keep initial loading bounded. Large lists can require hundreds of
+        // requests and must never be presented as partially editable.
         const hydratedPlaylists = [...playlists];
-        let hydratedCount = 0;
-        for (let i = 0; i < hydratedPlaylists.length && hydratedCount < 8; i++) {
-          const pl = hydratedPlaylists[i]!;
-          if (pl.itemsPending && !pl.readOnly) {
-            hydratedCount++;
-            try {
-              const items = await live.getPlaylistItems(pl.id);
-              hydratedPlaylists[i] = { ...pl, items, itemsPending: false };
-              setSyncProgress({
-                stage: `Loading playlist tracks (${hydratedCount}/${Math.min(8, hydratedPlaylists.length)})`,
-                completedSteps: 4,
-                totalSteps,
-                itemsLoaded: loadedCount + items.length,
-              });
-            } catch (err) {
-              if (err instanceof SpotifyApiError && err.code === 'QUOTA_EXCEEDED') {
-                throw err;
-              }
-              hydratedPlaylists[i] = { ...pl, readOnly: true };
+        const preload = playlists.filter(pl =>
+          pl.itemsPending && !pl.readOnly && pl.itemCount != null && pl.itemCount <= 200,
+        ).slice(0, 8);
+        for (const [index, pl] of preload.entries()) {
+          if (generation !== syncGeneration.current) return;
+          report(`Loading playlist tracks (${index + 1}/${preload.length})`, 5);
+          try {
+            const items = await live.getPlaylistItems(pl.id);
+            hydratedPlaylists[playlists.indexOf(pl)] = { ...pl, items, itemsPending: false };
+            loadedCount += items.length;
+          } catch (err) {
+            if (err instanceof SpotifyApiError && ['QUOTA_EXCEEDED', 'RATE_LIMIT', 'UNAUTHORIZED'].includes(err.code)) {
+              throw err;
             }
+            // Leave unreadable lists pending so selection can retry.
           }
         }
 
@@ -419,17 +483,20 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         };
 
 
-        report('Fetching recent plays & top charts', 5);
+        if (generation !== syncGeneration.current) return;
+        report('Fetching recent plays', 6);
         const liveAnalytics = await live.getLiveAnalyticsData(
           (p) => {
+            if (generation !== syncGeneration.current) return;
             setSyncProgress({
               stage: p.stage,
-              completedSteps: 5 + Math.min(2, p.completedSteps),
+              completedSteps: 6 + p.completedSteps,
               totalSteps,
               itemsLoaded: loadedCount + p.itemsLoaded,
             });
           },
           followedShows,
+          rankings,
         );
 
 
@@ -479,8 +546,9 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         backendRef.current = live;
         setDataMode('live');
       } finally {
+        setRankingsPreview(null);
         setIsSyncingLive(false);
-        setTimeout(() => setSyncProgress(null), 1200);
+        setSyncProgress(null);
       }
     },
     [],
@@ -500,7 +568,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch (err) {
       if (backend !== backendRef.current) return;
       pushToast(err instanceof Error ? err.message : 'Unable to load this playlist.');
-      setLibrary(prev => ({ ...prev, playlists: prev.playlists.map(p => p.id === playlistId ? { ...p, readOnly: true } : p) }));
+
     }
   }, [pushToast]);
 
@@ -598,7 +666,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             setAuth(blocked);
           } else if (err instanceof SpotifyApiError && err.code === 'UNAUTHORIZED') {
             clearStoredAuth();
-            const disconnected: AuthState = { status: 'disconnected', clientId: candidateAuth.clientId };
+            const disconnected: AuthState = { status: 'disconnected', clientId: candidateAuth.clientId, errorMessage: err.message };
             authRef.current = disconnected;
             setAuth(disconnected);
           } else {
@@ -719,24 +787,6 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       pushToast(err instanceof Error ? err.message : 'Refresh failed.');
     }
   }, [dataMode, hydrateLiveAccount, liveAnalyticsScope, pushToast]);
-
-  const clearWorkspace = useCallback(() => {
-    syncGeneration.current++;
-    backendRef.current = initialBackend;
-    setProfile(exportProfile);
-    setLibrary(emptyLibrary);
-    setStreams([]);
-    setInferences([]);
-    setImportError(null);
-    setLiveAnalyticsData(null);
-    setLivePlayback(null);
-    setDataMode('empty');
-    setActiveEntity(null);
-    setActiveWizardId(null);
-    setHistoryOpen(false);
-    setPendingMutation(null);
-    navigate('/');
-  }, [initialBackend, navigate]);
 
   const importFiles = useCallback(
     async (files: File[]) => {
@@ -955,8 +1005,13 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return next;
       });
       setPendingMutation(null);
+      try {
+        await syncFromBackend(backend, liveUndo);
+      } catch {
+        pushToast('Edit recorded but refresh or verification failed. Check Spotify and refresh before editing again.');
+        return;
+      }
       pushToast(failure ? 'Partial edit. Undo the completed changes. ' + failure : record.title + ' applied.', record.id);
-      await syncFromBackend(backend);
     } catch (err) {
       setPendingMutation(null);
       pushToast(err instanceof Error ? err.message : 'Edit failed. Refresh the library before retrying.');
@@ -989,8 +1044,12 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           return next;
         });
         setToasts(prev => prev.filter(t => t.actionId !== target.id));
-        pushToast('Undid “' + target.title + '”.');
-        await syncFromBackend(backend);
+        try {
+          await syncFromBackend(backend, target.liveUndo, true);
+          pushToast('Undid “' + target.title + '”.');
+        } catch {
+          pushToast('Undo recorded but refresh or verification failed. Check Spotify before editing again.');
+        }
       } catch (err) {
         pushToast(err instanceof Error ? err.message : 'Restore failed. Refresh and try again.');
       } finally {
@@ -1050,13 +1109,12 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     refreshLiveSync,
     loadPlaylistItems,
     liveAnalyticsData,
+    rankingsPreview,
     liveAnalyticsScope,
     setLiveAnalyticsScope,
     isSyncingLive,
     syncProgress,
     livePlayback,
-    musicBrainzEnabled,
-    setMusicBrainzEnabled,
     analytics,
     persona,
     folders,

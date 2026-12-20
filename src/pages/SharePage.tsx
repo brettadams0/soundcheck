@@ -72,18 +72,18 @@ export const SharePage: React.FC = () => {
     () => [
       {
         kicker: 'Slide 01 / 06 · Tape Volume',
-        headline: `${formatMinutesHuman(analytics.totalMinutes)} logged across ${analytics.totalStreams.toLocaleString()} plays.`,
-        detail: `Music claimed ${analytics.musicSharePct}% of your deck while Podcasts held ${analytics.podcastSharePct}%. Longest unbroken streak: ${analytics.streaks.longestDays} days.`,
+        headline: analytics.liveEstimate ? `About ${formatMinutesHuman(analytics.totalMinutes)} in the current sample.` : `${formatMinutesHuman(analytics.totalMinutes)} logged across ${analytics.totalStreams.toLocaleString()} plays.`,
+        detail: analytics.liveEstimate ? 'Estimated from recent track lengths and episode progress.' : `Music claimed ${analytics.musicSharePct}% of your deck while Podcasts held ${analytics.podcastSharePct}%. Longest unbroken streak: ${analytics.streaks.longestDays} days.`,
       },
       {
         kicker: 'Slide 02 / 06 · Anchor Artist',
-        headline: analytics.topArtists[0]?.name ?? 'No music in this selection',
-        detail: analytics.topArtists[0] ? `${formatMinutesHuman(analytics.topArtists[0].minutes)} across ${analytics.topArtists[0].streams} plays.` : 'Try a wider date range or include music in Analytics.',
+        headline: analytics.topArtists[0]?.name ?? 'No artist ranking available',
+        detail: analytics.liveEstimate && analytics.topArtists.length ? 'From your Spotify rankings.' : analytics.topArtists[0] ? `${formatMinutesHuman(analytics.topArtists[0].minutes)} across ${analytics.topArtists[0].streams} plays.` : 'Try a wider date range or include music in Analytics.',
       },
       {
         kicker: 'Slide 03 / 06 · Podcast Companion',
         headline: analytics.topShows[0]?.name ?? 'No podcast plays in this selection',
-        detail: analytics.topShows[0] ? `${formatMinutesHuman(analytics.podcastMinutes)} across ${analytics.uniqueShows} shows.` : 'Include podcasts in Analytics or import your listening history.',
+        detail: analytics.liveEstimate ? 'Estimated from available episode progress.' : analytics.topShows[0] ? `${formatMinutesHuman(analytics.podcastMinutes)} across ${analytics.uniqueShows} shows.` : 'Include podcasts in Analytics or import your listening history.',
       },
       {
         kicker: 'Slide 04 / 06 · Diurnal Clock',
@@ -92,8 +92,8 @@ export const SharePage: React.FC = () => {
       },
       {
         kicker: 'Slide 05 / 06 · Crate Depth & Era',
-        headline: `Obscurity ${analytics.obscurityIndex}/100 · Listening Age ${analytics.listeningAge}`,
-        detail: `Sonic signature: Warmth ${analytics.sonicRadar.warmth}, Depth ${analytics.sonicRadar.depth}, Eclecticism ${analytics.sonicRadar.eclecticism}.`,
+        headline: `${analytics.obscurityIndex}% beyond your top five artists`,
+        detail: `Estimated sound profile · Warmth ${analytics.sonicRadar.warmth}, Depth ${analytics.sonicRadar.depth}, Eclecticism ${analytics.sonicRadar.eclecticism}.`,
       },
       {
         kicker: 'Slide 06 / 06 · Your Audio Persona',
@@ -218,10 +218,12 @@ export const SharePage: React.FC = () => {
     return (
       <section className="card stack-md" data-testid="share-empty">
         <h1 className="page-title">Share Studio</h1>
-        <p>No plays in this selection. Choose another period in Analytics or import listening history to create a card.</p>
+        <p>{analytics.liveEstimate ? 'No recent music or episode progress in this selection. Check your filters or refresh Spotify on Home.'
+          : 'No plays in this selection. Choose another period in Analytics or import listening history to create a card.'}</p>
         <div className="row-wrap">
           <button className="btn btn-primary" onClick={() => navigate('/analytics')}>Change filters</button>
-          <button className="btn" onClick={() => navigate('/data')}>Import history</button>
+          {analytics.liveEstimate ? <button className="btn" onClick={() => navigate('/')}>Back to Home</button>
+            : <button className="btn" onClick={() => navigate('/data')}>Import history</button>}
         </div>
       </section>
     );
@@ -246,7 +248,7 @@ export const SharePage: React.FC = () => {
       </header>
 
       <button className="range-link" style={{ alignSelf: 'flex-start' }} onClick={() => navigate('/analytics')}>
-        {dataMode === 'live' && liveAnalyticsScope === 'live_api' ? 'Spotify estimates' : dataMode === 'sample' ? 'Practice library' : 'Imported plays'} · {({ '30d': '30 days', '6m': '6 months', '1y': '1 year', all: 'All time' })[dateRange]} · {contentFilter === 'all' ? 'Music and podcasts' : contentFilter}
+        {dataMode === 'live' && liveAnalyticsScope === 'live_api' ? 'Spotify estimates' : dataMode === 'sample' ? 'Practice library' : 'Imported plays'} · {analytics.liveEstimate ? 'Recent sample' : ({ '30d': '30 days', '6m': '6 months', '1y': '1 year', all: 'All time' })[dateRange]} · {contentFilter === 'all' ? 'Music and podcasts' : contentFilter}
         <ArrowRight size={15} />
       </button>
       {/* Audio Persona & Stats */}

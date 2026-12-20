@@ -1,7 +1,7 @@
 import { ExternalLink } from 'lucide-react';
 
 export function SpotifyLink({ uri, title }: { uri: string; title: string }) {
-  const match = /^spotify:(track|episode):([a-zA-Z0-9]{22})$/.exec(uri);
+  const match = /^spotify:(track|episode|artist):([a-zA-Z0-9]{22})$/.exec(uri);
   if (!match) return null;
   return (
     <a href={`https://open.spotify.com/${match[1]}/${match[2]}`}

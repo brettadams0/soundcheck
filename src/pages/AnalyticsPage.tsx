@@ -6,7 +6,6 @@ import {
   ListPlus,
   Search,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import type { ContentFilter, DateRangeKey } from '../types/domain';
@@ -43,25 +42,34 @@ export const AnalyticsPage: React.FC = () => {
     setContentFilter,
     openEntity,
     requestMutation,
-    navigate,
+    refreshLiveSync,
+    isSyncingLive,
   } = useSoundcheck();
 
   const [rankingTab, setRankingTab] = useState<RankingTab>('tracks');
+  const [showRecent, setShowRecent] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [sortMetric, setSortMetric] = useState<'minutes' | 'streams'>('minutes');
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyType, setHistoryType] = useState<'all' | 'music' | 'podcast'>('all');
 
   const isLiveApiOnly = dataMode === 'live' && liveAnalyticsScope === 'live_api';
+  const liveTracks = isLiveApiOnly && rankingTab === 'tracks' && contentFilter !== 'podcast';
+  const recentView = liveTracks && showRecent;
+  const recentCount = analytics.recentTracks.reduce((sum, row) => sum + row.streams, 0);
+  const missingSample = isLiveApiOnly && !analytics.totalStreams;
+  const showMusicCharts = !isLiveApiOnly || analytics.musicMinutes > 0;
   const livePodcastPlayCount = analytics.podcastAnalytics.completionFunnel[0]?.count ?? 0;
   const livePodcastNote = isLiveApiOnly
     ? livePodcastPlayCount > 0
       ? 'Podcast time comes from saved progress. Spotify does not provide listening dates or repeat plays for episodes.'
       : liveAnalyticsData?.resumePointsAvailable === false
-        ? 'Spotify’s live API does not expose podcast play history. No episode progress was returned. Sign out and sign in again to include episode resume progress, or upload a Spotify Export ZIP.'
-        : 'Spotify’s live API only returns music listening history. Upload a Spotify Export ZIP to track full podcast plays, minutes, and shows.'
+        ? 'Spotify’s live API returned no episode progress. Check your saved episodes in Podcasts.'
+        : 'Spotify’s live API provides recent music plays only. See Podcasts for your saved episodes and followed shows.'
     : undefined;
 
   const activeRankings = useMemo(() => {
+    if (recentView) return analytics.recentTracks;
     const raw =
       rankingTab === 'tracks'
         ? analytics.topTracks
@@ -80,7 +88,7 @@ export const AnalyticsPage: React.FC = () => {
     return [...raw].sort((a, b) =>
       sortMetric === 'minutes' ? b.minutes - a.minutes : b.streams - a.streams,
     );
-  }, [analytics, isLiveApiOnly, rankingTab, sortMetric]);
+  }, [analytics, isLiveApiOnly, rankingTab, sortMetric, recentView]);
 
   const filteredHistory = useMemo(() => {
     const q = historyQuery.trim().toLowerCase();
@@ -96,7 +104,7 @@ export const AnalyticsPage: React.FC = () => {
     ? [
         { key: '30d', label: '4 weeks' },
         { key: '6m', label: '6 months' },
-        { key: 'all', label: 'All time' },
+        { key: 'all', label: 'About a year' },
       ]
     : [
         { key: '30d', label: '30d' },
@@ -113,7 +121,9 @@ export const AnalyticsPage: React.FC = () => {
   const handleSaveTopAsPlaylist = () => {
     const uriItems = savableRankingUris;
     if (uriItems.length === 0) return;
-    const plName = `Top ${rankingTab === 'episodes' ? 'Episodes' : 'Tracks'} (${dateRange.toUpperCase()})`;
+    const period = recentView ? 'Recent plays' : isLiveApiOnly && rankingTab === 'episodes' ? 'Episode progress'
+      : rangeOptions.find(option => option.key === dateRange)?.label ?? dateRange;
+    const plName = `Top ${rankingTab === 'episodes' ? 'Episodes' : 'Tracks'} (${period})`;
     requestMutation(
       {
         title: `Save "${plName}"`,
@@ -124,14 +134,17 @@ export const AnalyticsPage: React.FC = () => {
         diffs: uriItems.slice(0, 20).map((r) => ({
           op: 'add',
           label: `${r.name} — ${r.subtitle}`,
-          detail: `${Math.round(r.minutes)} min · ${r.streams} plays`,
+          detail: isLiveApiOnly
+            ? recentView ? `${r.streams} recent ${r.streams === 1 ? 'play' : 'plays'}`
+              : rankingTab === 'episodes' ? `Approx. ${r.minutes} min of progress` : 'Spotify ranking'
+            : `${Math.round(r.minutes)} min · ${r.streams} plays`,
           uri: r.uri,
         })),
       },
       async (backend) => {
         const pl = await backend.createPlaylist({
           name: plName,
-          description: `Generated from Soundcheck Analytics (${dateRange}).`,
+          description: `Generated from Soundcheck Analytics (${period}).`,
         });
         await backend.addPlaylistItems(
           pl.id,
@@ -170,7 +183,7 @@ export const AnalyticsPage: React.FC = () => {
         <div>
           <h1 className="page-title">Listening Analytics</h1>
           {uxMode === 'guided' ? (
-            <p className="page-subtitle" data-testid="guided-hint">Choose a time range, then open a track, artist or show to see your listening history.</p>
+            <p className="page-subtitle" data-testid="guided-hint">{isLiveApiOnly ? 'Choose a period for your top tracks and artists. Open a row to see recent activity.' : 'Choose a time range, then open a track, artist or show to see your listening history.'}</p>
           ) : (
             <div className="power-tools" data-testid="power-tools">
               <strong>Power</strong>
@@ -188,7 +201,7 @@ export const AnalyticsPage: React.FC = () => {
                 key={opt.key}
                 type="button"
                 className={`tab-btn ${dateRange === opt.key || (isLiveApiOnly && opt.key === 'all' && dateRange === '1y') ? 'active' : ''}`}
-                onClick={() => setDateRange(opt.key)}
+                onClick={() => { setDateRange(opt.key); setShowRecent(false); setExpanded(false); }}
                 data-testid={`range-${opt.key}`}
               >
                 {opt.label}
@@ -202,7 +215,7 @@ export const AnalyticsPage: React.FC = () => {
                 key={f}
                 type="button"
                 className={`tab-btn ${contentFilter === f ? 'active' : ''}`}
-                onClick={() => setContentFilter(f)}
+                onClick={() => { setContentFilter(f); setExpanded(false); }}
                 data-testid={`filter-${f}`}
               >
                 {f === 'all' ? 'All' : f === 'music' ? 'Music' : 'Podcasts'}
@@ -219,16 +232,15 @@ export const AnalyticsPage: React.FC = () => {
             <strong className="text-sm">
               {liveAnalyticsScope === 'hybrid_export'
                 ? 'Hybrid mode: live Spotify library + full export archive'
-                : 'Live Spotify API snapshot (4 weeks, 6 months, all time + last 50 plays)'}
+                : 'Spotify rankings and recent activity'}
             </strong>
             <span className="text-xs muted">
               {liveAnalyticsScope === 'hybrid_export'
                 ? 'Using your local Extended Streaming History for exact multi-year music & podcast plays, skip rates, and calendar heatmaps.'
-                : 'Spotify ranks your favorites separately. Totals estimate time from up to 50 recent track lengths and podcast progress. Import history for actual play times, dates and skips.'}
+                : 'The period changes Spotify’s track and artist rankings only. Totals estimate time from up to 50 recent track lengths and undated episode progress. Charts use recent tracks in UTC.'}
             </span>
           </div>
-          <div className="row-wrap">
-            {hasExportVault ? (
+          {hasExportVault && (
               <div className="tabs">
                 <button
                   type="button"
@@ -245,18 +257,14 @@ export const AnalyticsPage: React.FC = () => {
                   Hybrid Archive
                 </button>
               </div>
-            ) : (
-              <button type="button" className="btn btn-sm" onClick={() => navigate('/data')}>
-                <Upload size={13} />
-                Add Export ZIP
-              </button>
-            )}
-          </div>
+          )}
         </div>
       )}
 
       {/* KPI Strip */}
-      <section className="grid-4" aria-label="Key listening metrics">
+      {missingSample ? (
+        <p className="callout text-sm">Recent listening is unavailable for this selection. Spotify rankings can still appear without recent plays.</p>
+      ) : <section className="grid-4" aria-label="Key listening metrics">
         <div className="kpi-tile">
           <span className="section-label">{isLiveApiOnly ? 'Estimated time' : 'Total listening'}</span>
           <span className="kpi-value">
@@ -303,21 +311,22 @@ export const AnalyticsPage: React.FC = () => {
         <div className="kpi-tile">
           {isLiveApiOnly ? (
             <>
-              <span className="section-label">Skips and streaks</span>
-              <span className="kpi-meta">Import listening history to see skips, completion and consecutive days.</span>
-              <button type="button" className="range-link" onClick={() => navigate('/data')}>Import history</button>
+              <span className="section-label">Recent music</span>
+              <span className="kpi-value">{contentFilter === 'podcast' ? 'Filtered out' :
+                recentCount ? `${recentCount} ${recentCount === 1 ? 'play' : 'plays'}` : 'Unavailable'}</span>
+              <span className="kpi-meta">Spotify returns up to 50 recent plays per request. Skips are unavailable.</span>
             </>
           ) : <>
-          <span className="section-label">Streaks &amp; completion</span>
+          <span className="section-label">Streaks &amp; skips</span>
           <span className="kpi-value">
             <AnimatedNumber value={analytics.streaks.longestDays} format={(n) => `${Math.round(n)}d max`} />
           </span>
           <span className="kpi-meta">
-            {analytics.completionRatePct}% completed · {analytics.skipRatePct}% skipped
+            {analytics.completionRatePct}% not skipped · {analytics.skipRatePct}% skipped
           </span>
           </>}
         </div>
-      </section>
+      </section>}
 
       {/* Top Charts */}
       <section className="card stack-md" aria-labelledby="rankings-heading">
@@ -327,8 +336,10 @@ export const AnalyticsPage: React.FC = () => {
               Top Charts
             </h2>
             <p className="card-subtitle">
-              {isLiveApiOnly && (rankingTab === 'tracks' || rankingTab === 'artists')
-                ? 'Ranked directly from your Spotify account for the selected period.'
+              {recentView
+                ? 'Counts cover the recent music returned by Spotify, regardless of the ranking period.'
+                : isLiveApiOnly && (rankingTab === 'tracks' || rankingTab === 'artists')
+                ? 'Spotify ranks your favourites without period play counts. “Rank only” means there’s no match in your recent plays.'
                 : 'Click any row to inspect personal listening history and playlist appearances.'}
             </p>
           </div>
@@ -342,7 +353,7 @@ export const AnalyticsPage: React.FC = () => {
                   role="tab"
                   aria-selected={rankingTab === tab}
                   className={`tab-btn ${rankingTab === tab ? 'active' : ''}`}
-                  onClick={() => setRankingTab(tab)}
+                  onClick={() => { setRankingTab(tab); setExpanded(false); }}
                   data-testid={`rank-tab-${tab}`}
                 >
                   {tab.charAt(0).toUpperCase() + tab.slice(1)}
@@ -384,8 +395,25 @@ export const AnalyticsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="data-list">
-          {activeRankings.slice(0, 12).map((item, idx) => (
+        {liveTracks && <div className="row-between row-wrap">
+          <div className="tabs" role="group" aria-label="Track statistics">
+            <button type="button" className={recentView ? 'tab-btn' : 'tab-btn active'} aria-pressed={!recentView}
+              onClick={() => { setShowRecent(false); setExpanded(false); }}>Spotify rank</button>
+            <button type="button" className={recentView ? 'tab-btn active' : 'tab-btn'} aria-pressed={recentView}
+              onClick={() => { setShowRecent(true); setExpanded(false); }}>Recent plays</button>
+          </div>
+          {recentCount > 0 && <span className="text-sm muted">
+            {recentCount} recent {recentCount === 1 ? 'play' : 'plays'} across {analytics.recentTracks.length} {analytics.recentTracks.length === 1 ? 'song' : 'songs'}
+          </span>}
+          {liveAnalyticsData?.recentReadFailed && <div className="row-wrap">
+            <span className="text-sm muted">Spotify couldn’t load recent plays.</span>
+            <button className="btn btn-sm" disabled={isSyncingLive} onClick={() => void refreshLiveSync()}>
+              {isSyncingLive ? 'Syncing…' : 'Retry Spotify sync'}
+            </button>
+          </div>}
+        </div>}
+        <div className={liveTracks ? 'data-list live-song-list' : 'data-list'}>
+          {activeRankings.slice(0, liveTracks && expanded ? undefined : 12).map((item, idx) => (
             <div
               key={`${rankingTab}_${item.uri}_${idx}`}
               className="data-row interactive rank-row"
@@ -394,7 +422,7 @@ export const AnalyticsPage: React.FC = () => {
               <div className="row min-w-0 flex-1 rank-row-main">
                 <span className="rank-num">{idx + 1}</span>
                 <span className="rank-delta-col">
-                  {item.rankDelta === null ? (
+                  {isLiveApiOnly ? null : item.rankDelta === null ? (
                     <span className="badge badge-brass">NEW</span>
                   ) : item.rankDelta > 0 ? (
                     <span className="delta-up"><ArrowUp size={11} />{item.rankDelta}</span>
@@ -431,20 +459,26 @@ export const AnalyticsPage: React.FC = () => {
                 {(rankingTab === 'tracks' || rankingTab === 'episodes') && (
                   <SpotifyLink uri={item.uri} title={`${item.name} by ${item.subtitle}`} />
                 )}
-                <div className="rank-stat-col">
+                {isLiveApiOnly && (rankingTab === 'tracks' || rankingTab === 'artists') ? (
+                  <span className="text-xs muted">{recentView ? `${item.streams} ${item.streams === 1 ? 'play' : 'plays'}`
+                    : item.streams ? `${item.streams} recent` : 'Rank only'}</span>
+                ) : <div className="rank-stat-col">
                   <div className="font-mono text-sm" style={{ fontWeight: 600 }}>
                     {sortMetric === 'minutes' ? formatMinutesHuman(item.minutes) : `${item.streams}×`}
                   </div>
                   <div className="font-mono text-xs muted">
-                    {sortMetric === 'minutes' ? `${item.streams} plays` : formatMinutesHuman(item.minutes)}
+                    {sortMetric === 'minutes' ? isLiveApiOnly ? (item.kind === 'podcast' ? 'progress' : 'recent') : `${item.streams} plays` : formatMinutesHuman(item.minutes)}
                   </div>
-                </div>
+                </div>}
               </div>
             </div>
           ))}
           {activeRankings.length === 0 && (
             <p className="text-sm muted" style={{ padding: '12px 4px' }} data-testid="rankings-empty-state">
-              {isLiveApiOnly && (rankingTab === 'shows' || rankingTab === 'episodes') && contentFilter !== 'music' ? (
+              {recentView ? 'No recent music plays are available. Choose Spotify rank to see your favourites.'
+                : isLiveApiOnly && (rankingTab === 'tracks' || rankingTab === 'artists') && contentFilter !== 'podcast'
+                ? 'Spotify returned no rankings for this period.'
+                : isLiveApiOnly && (rankingTab === 'shows' || rankingTab === 'episodes') && contentFilter !== 'music' ? (
                 livePodcastNote
               ) : (
                 <>
@@ -455,13 +489,18 @@ export const AnalyticsPage: React.FC = () => {
             </p>
           )}
         </div>
+        {liveTracks && activeRankings.length > 12 && (
+          <button type="button" className="range-link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? 'Show fewer songs' : `Show all ${activeRankings.length} songs`}
+          </button>
+        )}
       </section>
 
       {/* 24h Polar Clock + Streaks/Binge/Devices */}
-      <section className="grid-2">
+      {showMusicCharts && <section className="grid-2">
         <div className="card stack-md">
           <div>
-            <h2 className="card-title">24-hour listening clock</h2>
+            <h2 className="card-title">24-hour listening clock · UTC</h2>
             <p className="card-subtitle">{analytics.chronotype.summary}</p>
           </div>
           <PolarClock
@@ -473,8 +512,8 @@ export const AnalyticsPage: React.FC = () => {
 
         <div className="card stack-md">
           <div>
-            <h2 className="card-title">Streaks, peak day &amp; devices</h2>
-            <p className="card-subtitle">When and where your listening happens</p>
+            <h2 className="card-title">{isLiveApiOnly ? 'Recent music highlights' : 'Streaks, peak day & devices'}</h2>
+            <p className="card-subtitle">{isLiveApiOnly ? 'Based on the most recent tracks Spotify returned.' : 'When and where your listening happens'}</p>
           </div>
 
           <div className="grid-2" style={{ gap: 10 }}>
@@ -498,7 +537,7 @@ export const AnalyticsPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="stack-sm" data-testid="analytics-devices-list">
+          {!isLiveApiOnly && <div className="stack-sm" data-testid="analytics-devices-list">
             <div className="section-label">Devices</div>
             {analytics.devices.map((dev) => (
               <div key={dev.platform} className="row" style={{ gap: 10 }}>
@@ -514,21 +553,21 @@ export const AnalyticsPage: React.FC = () => {
                 </span>
               </div>
             ))}
-          </div>
+          </div>}
         </div>
-      </section>
+      </section>}
 
       {/* 52-Week Activity Calendar */}
-      <section className="card stack-md">
+      {showMusicCharts && <section className="card stack-md">
         <div>
           <h2 className="card-title">52-week listening calendar</h2>
-          <p className="card-subtitle">Daily minutes logged over the last year</p>
+          <p className="card-subtitle">{isLiveApiOnly ? 'Recent tracks only. Blank days can be outside the sample.' : 'Daily minutes logged over the last year'}</p>
         </div>
         <ActivityHeatmap cells={analytics.heatmap} />
-      </section>
+      </section>}
 
       {/* Most Skipped Yet Liked + Forgotten Obsessions */}
-      <section className="grid-2">
+      {!isLiveApiOnly && <section className="grid-2">
         <div className="card stack-md">
           <div className="row-between">
             <div>
@@ -573,9 +612,7 @@ export const AnalyticsPage: React.FC = () => {
             ))}
             {analytics.mostSkippedYetLiked.length === 0 && (
               <p className="text-sm muted">
-                {isLiveApiOnly
-                  ? 'Upload an Extended Streaming History ZIP to calculate exact per-track skip rates.'
-                  : 'No chronic skips found in Liked Songs.'}
+                No chronic skips found in Liked Songs.
               </p>
             )}
           </div>
@@ -613,14 +650,14 @@ export const AnalyticsPage: React.FC = () => {
             )}
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* Genre Streamgraph + Decade Timeline */}
-      <section className="grid-2">
+      {showMusicCharts && <section className="grid-2">
         <div className="card stack-md">
           <div>
             <h2 className="card-title">Genre evolution</h2>
-            <p className="card-subtitle">Quarterly listening volume across your top 5 genres.</p>
+            <p className="card-subtitle">Quarterly time for up to five genres. Tags are inferred from metadata where possible.</p>
           </div>
           <GenreStreamgraph
             genres={analytics.discovery.topGenresList}
@@ -635,24 +672,24 @@ export const AnalyticsPage: React.FC = () => {
           </div>
           <EraTimeline decades={analytics.eraTimeline} listeningAge={analytics.listeningAge} />
         </div>
-      </section>
+      </section>}
 
       {/* 6-Axis Sonic Profile + Obscurity Iceberg */}
-      <section className="grid-2">
+      {showMusicCharts && <section className="grid-2">
         <div className="card stack-md">
           <div>
             <h2 className="card-title">6-axis sonic profile</h2>
             <p className="card-subtitle">
-              Derived locally from genre taxonomy, release era, track length, and time of day.
+              Estimates from tags, release era, length and time of day. Missing traits use a neutral baseline.
             </p>
           </div>
-          <SonicRadar vector={analytics.sonicRadar} />
+          {analytics.musicMinutes ? <SonicRadar vector={analytics.sonicRadar} /> : <p>No music in this selection.</p>}
         </div>
 
         <div className="card stack-md">
           <div>
-            <h2 className="card-title">Mainstream artists and deep cuts</h2>
-            <p className="card-subtitle">Where your top artists sit from mainstream staples to deep cuts.</p>
+            <h2 className="card-title">Your artist iceberg</h2>
+            <p className="card-subtitle">From your highest-ranked artists to the rest of your top 25.</p>
           </div>
           <IcebergChart
             tiers={analytics.iceberg}
@@ -660,10 +697,10 @@ export const AnalyticsPage: React.FC = () => {
             onSelectArtist={(id) => openEntity({ type: 'artist', id })}
           />
         </div>
-      </section>
+      </section>}
 
       {/* Compare Two Years + On This Day Time Capsule */}
-      <EraCompareCard streams={streams} />
+      {!isLiveApiOnly && <EraCompareCard streams={streams} />}
 
       {/* Podcast Analytics */}
       <section className="stack-md" aria-labelledby="podcast-analytics-heading">

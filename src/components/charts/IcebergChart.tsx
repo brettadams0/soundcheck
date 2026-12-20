@@ -17,14 +17,14 @@ const TIER_BG = [
 ];
 
 export const IcebergChart: React.FC<IcebergChartProps> = ({ tiers, obscurityIndex, onSelectArtist }) => {
-  const obscurityCaption = 'Higher scores suggest more niche artists. Soundcheck estimates this from genre tags, so the order may differ from Spotify popularity rankings.';
+  const obscurityCaption = 'Each shelf shows four or five artists in your ranking. The percentage measures music time outside your five most played artists in the available history.';
 
   return (
     <div className="stack-sm">
       <div className="row-between row-wrap">
         <span className="text-sm muted">Select an artist to see your listening stats</span>
         <span className="badge badge-podcast" style={{ flexShrink: 0 }}>
-          Deep cuts {obscurityIndex}/100
+          {obscurityIndex}% beyond top five
         </span>
       </div>
       <div className="iceberg-stack">
@@ -47,7 +47,7 @@ export const IcebergChart: React.FC<IcebergChartProps> = ({ tiers, obscurityInde
                     className="iceberg-artist-btn"
                     onClick={() => onSelectArtist(art.id)}
                   >
-                    {art.name} <span className="font-mono text-xs muted">({art.obscurity})</span>
+                    {art.name} <span className="font-mono text-xs muted">#{art.obscurity}</span>
                   </button>
                 ))
               ) : (

@@ -72,14 +72,10 @@ export function inferGenresFromMetadata(
   const hay = `${artistName} ${albumName} ${inferences.join(' ')}`.toLowerCase();
   const matched: string[] = [];
   for (const genre of Object.keys(GENRE_SONIC_MAP)) {
-    if (hay.includes(genre)) matched.push(genre);
+    if (new RegExp(`\\b${genre}\\b`).test(hay)) matched.push(genre);
   }
   if (matched.length > 0) return matched.slice(0, 3);
-  // Deterministic soft fallback from artist name hash so Personal Tier never shows blank charts
-  const fallbackPool = ['indie rock', 'electronic', 'neo-soul', 'ambient', 'jazz', 'synth-pop', 'indie folk'];
-  let sum = 0;
-  for (let i = 0; i < artistName.length; i++) sum += artistName.charCodeAt(i);
-  return [fallbackPool[sum % fallbackPool.length]!];
+  return [];
 }
 
 export function deriveTrackSonic(params: {
@@ -101,9 +97,9 @@ export function deriveTrackSonic(params: {
       : [58, 64, 60, 48, 66];
 
   // Era adjustments: older recordings lean warmer/more acoustic; longer cuts lean deeper
-  const eraDelta = params.releaseYear < 1985 ? 10 : params.releaseYear < 2000 ? 4 : -2;
+  const eraDelta = !params.releaseYear ? 0 : params.releaseYear < 1985 ? 10 : params.releaseYear < 2000 ? 4 : -2;
   const durationMin = params.durationMs / 60_000;
-  const depthDelta = durationMin > 5.5 ? 12 : durationMin < 2.6 ? -8 : 0;
+  const depthDelta = !durationMin ? 0 : durationMin > 5.5 ? 12 : durationMin < 2.6 ? -8 : 0;
   const nightDelta = (params.lateNightRatio ?? 0.25) > 0.35 ? 6 : 0;
 
   const clamp = (v: number) => Math.max(8, Math.min(98, Math.round(v)));

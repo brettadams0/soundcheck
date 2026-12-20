@@ -8,7 +8,7 @@ export function useStaleLikes(months: number, enabled = true) {
     const blocked = (note: string) => ({ candidates: [], note, blocked: true });
     if (!enabled) return blocked('');
     if (dataMode === 'live' && liveAnalyticsScope === 'live_api') {
-      return blocked('Spotify only returns the last 50 music plays. Upload Extended Streaming History in Data to check older likes.');
+      return blocked('Soundcheck checks up to 50 recent music plays. Older likes require Extended Streaming History to establish inactivity.');
     }
     if (!library.likedTracks.length) {
       return blocked('No liked songs in this library. Sign in to Spotify and import Extended Streaming History to check your likes.');

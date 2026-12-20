@@ -12,14 +12,14 @@ export const PodcastCharts: React.FC<PodcastChartsProps> = ({ podcast, liveApiNo
   const nonEmptyBuckets = podcast.lengthHistogram.filter((b) => b.count > 0);
   const sweetSpot = [...nonEmptyBuckets].sort((a, b) => b.avgCompletionPct - a.avgCompletionPct)[0];
 
-  const backlogCaption =
+  const backlogCaption = liveApiNote ?? (
     totalPodcastPlays === 0
-      ? liveApiNote ?? 'No podcast listening events logged in this window yet.'
+      ? 'No podcast listening events logged in this window yet.'
       : podcast.weeksToClearBacklog > 6
-        ? `Your queue is growing faster than your commute — sweeping finished or abandoned episodes can drop ${podcast.backlogHours} hrs into a breezy weekend list.`
+        ? 'At your recent pace, the queue would take more than six weeks. Review partial episodes or build a commute queue.'
         : sweetSpot
-          ? `Healthy queue pace! You finish ${sweetSpot.bucket} episodes best (${sweetSpot.avgCompletionPct}% completion).`
-          : 'Podcast progress tracked from your current listening window.';
+          ? `Your highest average completion is ${sweetSpot.avgCompletionPct}% for ${sweetSpot.bucket} episodes.`
+          : 'Podcast progress tracked from your current listening window.');
 
   return (
     <div className="stack-md">
@@ -77,7 +77,7 @@ export const PodcastCharts: React.FC<PodcastChartsProps> = ({ podcast, liveApiNo
           ) : (
             <p className="text-sm muted">
               {liveApiNote
-                ? 'Spotify’s live API does not expose podcast play history. Drop an Export ZIP to analyze episode lengths.'
+                ? 'Spotify’s live API does not expose podcast play history.'
                 : 'No podcast episodes logged in this window.'}
             </p>
           )}
@@ -89,7 +89,7 @@ export const PodcastCharts: React.FC<PodcastChartsProps> = ({ podcast, liveApiNo
             <h3 className="card-title" style={{ marginTop: 4 }}>Queue Projection</h3>
           </div>
           <div className="kpi-value" style={{ color: 'var(--accent-podcast)' }}>
-            <AnimatedNumber value={podcast.backlogHours} format={(n) => `${Math.round(n)} hrs`} />
+            <AnimatedNumber value={podcast.backlogHours} format={(n) => `${Number(n.toFixed(1))} hrs`} />
           </div>
           <p className="text-sm muted">
             {podcast.weeklyPodcastHours > 0 ? (
@@ -105,14 +105,14 @@ export const PodcastCharts: React.FC<PodcastChartsProps> = ({ podcast, liveApiNo
           <div className="row-wrap">
             <span className="badge badge-ok">{podcast.finishedEpisodesCount} finished</span>
             <span className="badge badge-podcast">{podcast.inProgressCount} in-progress</span>
-            <span className="badge badge-warn">{podcast.abandonedCount} abandoned</span>
+            <span className="badge badge-warn">{podcast.abandonedCount} partial</span>
+            {podcast.unknownCount > 0 && <span className="badge">{podcast.unknownCount} unknown · full duration counted</span>}
           </div>
         </div>
       </div>
 
       <div className="editorial-caption">
         <strong>What this means for you:</strong> {backlogCaption}
-        {totalPodcastPlays > 0 && liveApiNote ? ` ${liveApiNote}` : ''}
       </div>
     </div>
   );

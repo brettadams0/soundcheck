@@ -28,6 +28,25 @@
   color: var(--accent-brand);
 }
 .range-link:hover { text-decoration: underline }
+.spotify-rankings ol { margin: 0; padding: 0 }
+.spotify-rankings .entity-link { max-width: 100% }
+.spotify-rankings .tabs { display: grid; grid-template-columns: repeat(3, 1fr) }
+.spotify-rankings .tab-btn { padding-inline: 8px }
+.live-song-list .rank-row-meta { flex-shrink: 0 }
+.live-song-list .rank-delta-col { display: none }
+@media (max-width: 430px) {
+  .spotify-rankings .tabs { width: 100%; grid-template-columns: 1fr 1fr 1.2fr }
+  .spotify-rankings .tab-btn { padding-inline: 3px }
+  .spotify-rankings .data-row { padding-inline: 0; gap: 4px }
+  .live-song-list .rank-row { padding-inline: 0 }
+  .live-song-list .rank-num { width: 16px }
+  .live-song-list .entity-link { -webkit-tap-highlight-color: transparent }
+  .live-song-list .rank-row:active { background: var(--bg-surface-sunk) }
+}
+@media (max-width: 359px) {
+  /* The full Spotify link is also in the song drawer. */
+  .live-song-list .rank-row-meta .btn-icon { display: none }
+}
 .studio-hero {
   isolation: isolate;
   position: relative;
@@ -131,7 +150,7 @@ h2[id], #story, details, [data-testid=purge-vault-btn] { scroll-margin-top: 110p
 
   .record-label { animation: cue 1.25s var(--ease-out) }
   .studio-hero .record { transition: rotate .8s var(--ease-out); transform-origin: 50% 0 }
-  .studio-hero:hover .record { rotate: 24deg }
+  .studio-hero .record:is(:hover,:focus-visible) .record-label { rotate: 110deg }
   .kpi-tile, .power-tools, [data-testid=guided-hint] { animation: reveal .32s var(--ease-out) backwards }
   .kpi-tile:nth-child(2) { animation-delay: 45ms }
   .kpi-tile:nth-child(3) { animation-delay: 90ms }
@@ -155,7 +174,7 @@ h2[id], #story, details, [data-testid=purge-vault-btn] { scroll-margin-top: 110p
 @media (max-width: 920px) {
   .studio-hero { padding: 26px }
   .studio-hero .page-actions { max-width: 64% }
-  .overview { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .overview, .grid-4:has(.kpi-tile) { grid-template-columns: repeat(2,minmax(0,1fr)) }
   .kpi-tile { min-width: 0 }
   .mobile-nav-link { font-size: .75rem; min-height: 48px }
 }
@@ -185,10 +204,10 @@ h2[id], #story, details, [data-testid=purge-vault-btn] { scroll-margin-top: 110p
   .studio-hero .page-actions { max-width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px }
   .studio-hero .btn { padding: 8px; font-size: .84rem; white-space: normal }
   .studio-hero .page-actions .btn:first-child { grid-column: 1/-1 }
+  .studio-hero .page-actions .btn:nth-child(2):last-child { grid-column: 1/-1 }
   .studio-hero .power-tools { margin-top: 24px }
   .main-content { padding: 14px 12px 32px }
   .grid-2, .grid-3, .overview, .grid-4:has(.kpi-tile) { gap: 10px }
-  .grid-4:has(.kpi-tile) { grid-template-columns: repeat(2,minmax(0,1fr)) }
   .stack-lg { gap: 22px }
   .card, .kpi-tile { padding: 14px }
   .kpi-tile { overflow-wrap: anywhere; padding: 12px }
@@ -284,7 +303,12 @@ h2[id], #story, details, [data-testid=purge-vault-btn] { scroll-margin-top: 110p
   .grid-sidebar:not([data-tool=curator]) > aside { display: none }
   .mobile-playlist { display: grid; gap: 7px; min-width: 0 }
   .mobile-playlist select { width: 100%; min-width: 0 }
-  .tabs[aria-label="Workbench sections"] { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); width: 100% }
+  .tabs[aria-label="Workbench sections"], .tabs[aria-label="Ranking entity tabs"] {
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    width: 100%;
+  }
+  .tabs[aria-label="Ranking entity tabs"] .tab-btn { padding-inline: 3px }
 }
 .review-choices { max-height: min(44dvh, 390px) }
 .review-choices label { justify-content: flex-start; cursor: pointer; min-height: 55px; font-size: .94rem; overflow-wrap: anywhere }
@@ -308,4 +332,67 @@ h2[id], #story, details, [data-testid=purge-vault-btn] { scroll-margin-top: 110p
   .review-choices input:checked { animation: engage .22s var(--ease-out) }
   .wizard-card-icon { transition: transform .3s var(--ease-out) }
   .wizard-card:is(:hover,:focus-within) .wizard-card-icon { transform: rotate(-8deg) scale(1.09) }
+}
+
+.mobile-shelf-toggle { display: none }
+.sync-ribbon-inner { flex-wrap: wrap; gap: 6px 20px }
+.sync-ribbon-inner > .row:last-child { flex: 1 1 160px; max-width: 320px }
+.sync-ribbon-inner .progress-track { min-width: 0 }
+.sync-ribbon-inner .font-mono { min-width: 4ch; text-align: right }
+@media (prefers-reduced-motion: no-preference) {
+  .sync-ribbon .progress-fill {
+    background-image: linear-gradient(100deg, transparent 35%, #ffffff70 50%, transparent 65%);
+    background-size: 240% 100%;
+    animation: sync-sheen 1.8s ease-in-out infinite;
+  }
+  @keyframes sync-sheen { from { background-position: 100% 0 } to { background-position: -80% 0 } }
+}
+.archive-help { padding: 12px 14px; border-left: 3px solid var(--accent-brand); background: var(--bg-surface-alt) }
+.archive-help summary { cursor: pointer; font-weight: 600 }
+.archive-help ol { padding-left: 20px; margin: 12px 0 }
+.archive-help li + li { margin-top: 8px }
+.archive-help a { color: var(--accent-brand); text-decoration: underline }
+.review-choices label:has(:checked) { background: var(--accent-brand-soft); box-shadow: inset 3px 0 var(--accent-brand) }
+.review-choices label { padding-inline: 12px }
+.review-choices .badge { margin-left: auto }
+.loading-grooves { display: grid; gap: 7px; width: min(36vw, 180px) }
+.loading-grooves i { height: 7px; background: var(--border-strong); border-radius: 8px }
+.loading-grooves i:nth-child(2) { width: 82%; animation-delay: .1s }
+.loading-grooves i:last-child { width: 60%; animation-delay: .2s }
+@media (max-width: 1140px) {
+  .mobile-shelf-toggle { display: flex }
+  .grid-sidebar:not([data-tool=curator]) > aside, #playlist-shelf[data-expanded=false] { display: none }
+  .grid-sidebar { gap: 12px }
+  .mobile-playlist { display: grid; gap: 6px; min-width: 0 }
+  .mobile-playlist select { width: 100%; min-width: 0 }
+  #workbench-panel { scroll-margin-top: 120px }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .loading-grooves i { transform-origin: left; animation: groove 1s ease-in-out infinite alternate }
+  @keyframes groove { from { opacity: .4; transform: scaleX(.68) } }
+  .chart-interactive-wedge { transform-origin: center; animation: spin-up .56s var(--ease-out) backwards }
+  @keyframes spin-up { from { opacity: 0; transform: rotate(-10deg) scale(.88) } }
+  .progress-fill { transform-origin: left; animation: nav-cue .5s var(--ease-out) backwards }
+  .review-choices label { transition: background .18s, box-shadow .18s }
+  .btn:active:not(:disabled), .tab-btn:active { scale: .97 }
+  .btn, .tab-btn { transition: scale .15s var(--ease-out), background-color .18s, color .18s, box-shadow .18s }
+  button.record:is(:hover,:focus-visible) .record-caption { transform: translateY(0) }
+  .studio-hero .record-label { transition: rotate .86s var(--ease-out) }
+}
+
+button.record { z-index: 0; padding: 0; cursor: pointer }
+button.record:focus-visible { outline: 3px solid #9de7ce; outline-offset: -8px }
+.studio-hero .btn { position: relative }
+.record-caption {
+  position: absolute; top: calc(50% + 38px); max-width: 80%; padding: 5px 12px;
+  background: #fce5bd; color: #181614; border-radius: 3px; opacity: 0;
+  font: 600 .87rem var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: 0 3px 8px #0005;
+}
+button.record:is(:hover,:focus-visible) .record-caption { opacity: 1 }
+@media (prefers-reduced-motion: no-preference) {
+  .record-caption { transform: translateY(6px); transition: opacity .18s, transform .28s var(--ease-out) }
+}
+@media (max-width: 700px) {
+  .record-caption { display: none }
 }

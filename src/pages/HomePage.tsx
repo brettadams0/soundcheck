@@ -1,4 +1,6 @@
 import { SpotifyLink } from '../components/SpotifyLink';
+import { SpotifyRankings } from '../components/SpotifyRankings';
+import { SavedSongs } from '../components/SavedSongs';
 import React from 'react';
 import {
   ArrowRight,
@@ -20,13 +22,6 @@ import { formatMinutesHuman, formatNumber } from '../utils/format';
 import { onKeyboardActivate } from '../utils/keyboard';
 
 const QUICK_ACTIONS = [
-  {
-    id: 'clean-stale',
-    title: 'Clean stale likes',
-    desc: 'Find old likes using saved dates and imported play history.',
-    accent: 'music' as const,
-    icon: Trash2,
-  },
   {
     id: 'deduplicate',
     title: 'Deduplicate playlists',
@@ -62,6 +57,13 @@ const QUICK_ACTIONS = [
     accent: 'brass' as const,
     icon: Share2,
   },
+  {
+    id: 'clean-stale',
+    title: 'Clean stale likes',
+    desc: 'Find old likes using saved dates and imported play history.',
+    accent: 'music' as const,
+    icon: Trash2,
+  },
 ];
 
 export const HomePage: React.FC = () => {
@@ -86,6 +88,7 @@ export const HomePage: React.FC = () => {
   } = useSoundcheck();
 
   const isLiveApiOnly = dataMode === 'live' && liveAnalyticsScope === 'live_api';
+  const missingSample = isLiveApiOnly && !analytics.totalStreams;
 
   const avgHealth =
     analytics.playlistHealth.length > 0
@@ -94,17 +97,29 @@ export const HomePage: React.FC = () => {
         )
       : 100;
 
+  const lead = analytics.topTracks[0] ?? analytics.topEpisodes[0];
   const pinnedPlaylists = library.playlists.filter((p) => pinnedPlaylistIds.includes(p.id));
   const showById = new Map(library.followedShows.map((s) => [s.id, s]));
 
   return (
     <div className="stack-lg">
       <header className="studio-hero">
-        <div className="record" aria-hidden="true"><div className="record-label"><span>SC</span></div></div>
+        {lead ? (
+          <button className="record" type="button" data-testid="featured-record"
+            aria-label={`SC #1 · ${lead.name} — view ${lead.entityType} details`}
+            title={`#1 · ${lead.name} · View details`}
+            onClick={() => openEntity({ type: lead.entityType, id: lead.id })}>
+            <span className="record-label" aria-hidden="true"><span>SC</span></span>
+            <span className="record-caption" aria-hidden="true">#1 · {lead.name}</span>
+          </button>
+        ) : <div className="record" aria-hidden="true"><div className="record-label"><span>SC</span></div></div>}
         <div>
           <h1 className="page-title">Soundcheck<span>.</span></h1>
           {uxMode === 'guided' ? (
-            <p className="page-subtitle" data-testid="guided-hint">{dataMode === 'sample' ? 'Try the tools on a sample library. Changes disappear when you exit or reload.' : 'Explore your listening history, organize playlists and catch up on podcasts.'}</p>
+            <p className="page-subtitle" data-testid="guided-hint">{dataMode === 'sample'
+              ? 'Try the tools on a sample library. Changes disappear when you exit or reload.'
+              : isLiveApiOnly ? 'Explore your Spotify favourites, revisit old likes and organize playlists.'
+              : 'Explore your listening history, organize playlists and catch up on podcasts.'}</p>
           ) : (
             <div className="power-tools" data-testid="power-tools">
               <strong>Power</strong>
@@ -214,6 +229,9 @@ export const HomePage: React.FC = () => {
         </section>
       )}
 
+      {isLiveApiOnly && liveAnalyticsData && <SpotifyRankings rankings={liveAnalyticsData} />}
+      {isLiveApiOnly && <SavedSongs tracks={library.likedTracks} />}
+
       {/* KPI Strip */}
       <section className="stack-sm">
         <div className="row-between row-wrap">
@@ -222,9 +240,14 @@ export const HomePage: React.FC = () => {
             {isLiveApiOnly ? 'Spotify' : dataMode === 'sample' ? 'Practice' : 'Export'} · {isLiveApiOnly ? 'Up to 50 tracks + episode progress' : ({ '30d': '30 days', '6m': '6 months', '1y': '1 year', all: 'All time' })[dateRange]}{contentFilter !== 'all' && ' · ' + contentFilter} <ArrowRight size={15} />
           </button>
         </div>
-        <div className="grid-4 overview" aria-label="Listening overview metrics">
+        {missingSample ? (
+          <p className="callout text-sm" data-testid="home-podcast-api-note">
+            Recent listening is unavailable for this selection. Spotify rankings are separate from play history.
+            {library.followedShows.length > 0 && ' The Spotify API has no play history for podcasts.'}
+          </p>
+        ) : <div className="grid-4 overview" aria-label="Listening overview metrics">
         <div className="kpi-tile">
-          <span className="section-label">Total listening</span>
+          <span className="section-label">{isLiveApiOnly ? 'Estimated time' : 'Total listening'}</span>
           <span className="kpi-value">
             <AnimatedNumber value={analytics.totalMinutes} format={(n) => formatMinutesHuman(Math.round(n))} />
           </span>
@@ -242,7 +265,7 @@ export const HomePage: React.FC = () => {
               </>
             )}
           </span>
-          <div className="split-bar" aria-label={`Music ${analytics.musicSharePct} percent, Podcasts ${analytics.podcastSharePct} percent`}>
+          <div className="split-bar" role="img" aria-label={`Music ${analytics.musicSharePct} percent, Podcasts ${analytics.podcastSharePct} percent`}>
             <div className="split-bar-music" style={{ width: `${analytics.musicSharePct}%` }} />
             <div className="split-bar-podcast" style={{ width: `${analytics.podcastSharePct}%` }} />
           </div>
@@ -251,7 +274,7 @@ export const HomePage: React.FC = () => {
               {analytics.podcastMinutes === 0
                 ? library.followedShows.length > 0
                   ? `${library.followedShows.length} followed shows · Spotify API has no play history`
-                  : 'Spotify API returns music history only · export ZIP for podcasts'
+                  : 'Spotify provides recent music plays only'
                 : 'Podcast time from episode resume progress'}
             </span>
           )}
@@ -272,9 +295,9 @@ export const HomePage: React.FC = () => {
           <span className="kpi-value" style={{ fontSize: '1.05rem', fontFamily: 'var(--font-sans)', fontWeight: 600 }}>
             {analytics.totalStreams ? persona.archetype : 'No plays in this period'}
           </span>
-          {analytics.totalStreams > 0 && <span className="kpi-meta">Deep cuts score · {analytics.obscurityIndex}/100</span>}
+          {analytics.musicMinutes > 0 && <span className="kpi-meta">{analytics.obscurityIndex}% of music beyond your top five artists</span>}
         </div>
-        </div>
+        </div>}
       </section>
 
       {/* Six Quick Actions */}
@@ -293,6 +316,8 @@ export const HomePage: React.FC = () => {
         <div className="grid-3">
           {QUICK_ACTIONS.map((w) => {
             const Icon = w.icon;
+            const needsHistory = isLiveApiOnly && w.id === 'clean-stale';
+            const title = needsHistory ? 'Stale likes requirements' : w.title;
             return (
               <article key={w.id} className="wizard-card">
                 <div className="stack-sm">
@@ -300,15 +325,16 @@ export const HomePage: React.FC = () => {
                     <span className={`wizard-card-icon ${w.accent}`} aria-hidden="true">
                       <Icon size={15} />
                     </span>
-                    <h3 className="card-title" style={{ fontSize: '1rem' }}>{w.title}</h3>
+                    <h3 className="card-title" style={{ fontSize: '1rem' }}>{title}</h3>
                   </div>
-                  <p className="text-sm muted">{w.desc}</p>
+                  <p className="text-sm muted">{needsHistory ? 'Recent plays alone can’t establish inactivity.'
+                    : isLiveApiOnly && w.id === 'smart-playlist' ? 'Choose songs by length, release year or genre.' : w.desc}</p>
                 </div>
                 <div>
                   <button
                     type="button"
                     className={`btn btn-sm ${w.accent === 'podcast' ? 'btn-podcast' : 'btn-ink'}`}
-                    aria-label={`Open ${w.title}`}
+                    aria-label={`Open ${title}`}
                     onClick={() => openWizard(w.id)}
                     data-testid={`wizard-launch-${w.id}`}
                   >
@@ -323,11 +349,11 @@ export const HomePage: React.FC = () => {
 
       {/* Top Music + Top Podcasts */}
       <section className="grid-2">
-        <div className="card stack-md">
+        {!isLiveApiOnly && <div className="card stack-md">
           <div className="card-header" style={{ marginBottom: 0 }}>
             <div>
               <h2 className="card-title">Top tracks</h2>
-              <p className="card-subtitle">{isLiveApiOnly ? 'Ranked by Spotify' : 'Most played in this period'}</p>
+              <p className="card-subtitle">Most played in this period</p>
             </div>
             <button type="button" className="btn btn-sm" onClick={() => navigate('/analytics')}>
               All rankings
@@ -366,9 +392,9 @@ export const HomePage: React.FC = () => {
               <p className="text-sm muted">No track listening events in this window yet.</p>
             )}
           </div>
-        </div>
+        </div>}
 
-        <div className="card stack-md" data-testid="home-top-podcasts-card">
+        <div className="card stack-md" style={isLiveApiOnly ? { gridColumn: '1 / -1' } : undefined} data-testid="home-top-podcasts-card">
           <div className="card-header" style={{ marginBottom: 0 }}>
             <div>
               <h2 className="card-title">Top podcasts</h2>
@@ -405,7 +431,7 @@ export const HomePage: React.FC = () => {
                   />
                   <div className="min-w-0">
                     <div className="truncate" style={{ fontWeight: 600 }}>{show.name}</div>
-                    <div className="truncate text-xs muted">{show.streams} episodes logged</div>
+                    <div className="truncate text-xs muted">{show.streams} episodes</div>
                   </div>
                 </div>
                 <span className="font-mono text-xs" style={{ color: 'var(--accent-podcast)', whiteSpace: 'nowrap', flexShrink: 0 }}>
@@ -442,17 +468,14 @@ export const HomePage: React.FC = () => {
                   </div>
                 ))}
                 <p className="text-xs muted" data-testid="home-top-podcasts-live-note">
-                  Spotify’s Web API only returns music plays in recently-played and top charts.{' '}
-                  {liveAnalyticsData?.resumePointsAvailable === false
-                    ? 'Sign out and sign in again to read episode resume progress, or upload a Spotify Export ZIP for full podcast history.'
-                    : 'Upload a Spotify Export ZIP for full podcast play counts and minutes.'}
+                  Spotify’s Web API returned no episode progress. Browse your followed shows in Podcast tools.
                 </p>
               </>
             )}
             {analytics.topShows.length === 0 && (!isLiveApiOnly || library.followedShows.length === 0) && (
               <p className="text-sm muted" data-testid="home-top-podcasts-empty">
                 {isLiveApiOnly
-                  ? 'Spotify’s Web API provides music history and some episode progress. Import Extended Streaming History for podcast plays and dates.'
+                  ? 'No followed shows or episode progress available from Spotify.'
                   : 'No podcast listening logged yet. Upload a Spotify Export ZIP with podcast history to see your top shows here.'}
               </p>
             )}
@@ -461,7 +484,7 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* Pinned Playlists & Listening Profile */}
-      <section className="grid-2">
+      <section className={missingSample ? 'stack-md' : 'grid-2'}>
         <div className="card stack-md">
           <div className="row-between row-wrap">
             <div>
@@ -496,7 +519,7 @@ export const HomePage: React.FC = () => {
                     className={`badge ${(health?.score ?? 80) >= 80 ? 'badge-ok' : 'badge-warn'}`}
                     style={{ flexShrink: 0 }}
                   >
-                    {health?.score ?? 100}/100
+                    {health ? `${health.score}/100` : 'Load to score'}
                   </span>
                 </div>
               );
@@ -507,7 +530,7 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="card stack-md">
+        {!missingSample && <div className="card stack-md">
           <div className="row-between">
             <div>
               <h2 className="card-title">{persona.archetype}</h2>
@@ -528,7 +551,7 @@ export const HomePage: React.FC = () => {
               <strong>Top stat:</strong> {persona.receipts[0]?.value} — {persona.receipts[0]?.note}
             </p>
           </div>
-        </div>
+        </div>}
       </section>
     </div>
   );

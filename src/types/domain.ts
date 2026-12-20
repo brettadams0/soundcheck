@@ -127,6 +127,7 @@ export interface Playlist {
   coverDataUrl?: string;
   items: PlaylistItem[];
   itemsPending?: boolean;
+  itemCount?: number;
   spotifyUrl: string;
 }
 
@@ -274,10 +275,14 @@ export interface LiveRecentPlay {
   episode?: Episode;
 }
 
-export interface LiveAnalyticsData {
-  recentlyPlayed: LiveRecentPlay[];
+export interface LiveRankings {
   topTracks: Record<LiveTopRange, Track[]>;
   topArtists: Record<LiveTopRange, Artist[]>;
+}
+
+export interface LiveAnalyticsData extends LiveRankings {
+  recentlyPlayed: LiveRecentPlay[];
+  recentReadFailed?: boolean;
   /** Recent episodes fetched from followed shows (/v1/shows/{id}/episodes) to inspect resume_point progress. */
   showEpisodes?: Episode[];
   /** Whether Spotify included resume_point objects on fetched live episodes (false indicates missing user-read-playback-position scope). */

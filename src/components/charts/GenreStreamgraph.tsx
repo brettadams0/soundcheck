@@ -102,7 +102,7 @@ export const GenreStreamgraph: React.FC<GenreStreamgraphProps> = ({ genres, seri
 
   return (
     <div className="chart-box">
-      <svg viewBox={`0 0 ${width} ${height}`} className="chart-svg" role="img" aria-label="Genre evolution streamgraph over time">
+      <svg viewBox={`0 0 ${width} ${height}`} className="chart-svg" role="group" aria-label="Genre evolution streamgraph over time">
         {layers.map((layer) => {
           const isSelected = activeGenre === layer.genre;
           const isDimmed = activeGenre !== null && !isSelected;
@@ -115,14 +115,15 @@ export const GenreStreamgraph: React.FC<GenreStreamgraphProps> = ({ genres, seri
               stroke={isSelected ? 'var(--ink-primary)' : 'none'}
               strokeWidth={isSelected ? 1.2 : 0}
               tabIndex={0}
-              role="button"
+              role="img"
               aria-label={`${titleCase(layer.genre)}: ${layer.totalMinutes} minutes logged, peak in ${layer.peakPeriod}`}
               className="chart-interactive-band"
+              onClick={() => setActiveGenre(layer.genre)}
               onMouseEnter={() => setActiveGenre(layer.genre)}
               onMouseLeave={() => setActiveGenre(null)}
               onFocus={() => setActiveGenre(layer.genre)}
               onBlur={() => setActiveGenre(null)}
-              style={{ cursor: 'pointer', outline: 'none' }}
+              style={{ cursor: 'pointer', outlineOffset: 3 }}
             >
               <title>{`${titleCase(layer.genre)} — ${formatMinutesHuman(layer.totalMinutes)} total (peak ${layer.peakPeriod}: ${formatMinutesHuman(layer.peakVal)})`}</title>
             </path>
@@ -155,8 +156,7 @@ export const GenreStreamgraph: React.FC<GenreStreamgraphProps> = ({ genres, seri
                 key={l.genre}
                 type="button"
                 className={`legend-pill ${isActive ? 'active' : ''}`}
-                onMouseEnter={() => setActiveGenre(l.genre)}
-                onMouseLeave={() => setActiveGenre(null)}
+                aria-pressed={isActive}
                 onClick={() => setActiveGenre((cur) => (cur === l.genre ? null : l.genre))}
               >
                 <span className="legend-swatch" style={{ background: l.color }} />

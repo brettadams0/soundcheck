@@ -63,6 +63,7 @@ export function VirtualList<T>({
 
   return (
     <div
+      tabIndex={0}
       ref={containerRef}
       style={{ height, overflowY: 'auto', position: 'relative' }}
       onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}

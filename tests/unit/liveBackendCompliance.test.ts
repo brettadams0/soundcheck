@@ -34,12 +34,22 @@ describe('December 2026 Spotify Web API Personal Tier Compliance', () => {
 
   it('uses POST /v1/me/playlists and GET /v1/playlists/{id}/items?additional_types=track,episode with entry.item ?? entry.track', async () => {
     const calls: { url: string; method: string }[] = [];
+    const created = { id: 'pl_99', name: 'Soundcheck', public: false, collaborative: false, owner: { id: 'me' } };
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       calls.push({ url, method: init?.method ?? 'GET' });
+      if (url.endsWith('/me')) return mockJsonResponse({ id: 'me' });
       if (url.endsWith('/me/playlists') && init?.method === 'POST') {
-        return mockJsonResponse({ id: 'pl_99', name: 'New Mix', public: false });
+        expect(JSON.parse(String(init.body))).toEqual({ name: 'Soundcheck', description: '', public: false });
+        return mockJsonResponse(created, 201);
       }
+      if (init?.method === 'PUT') {
+        expect(JSON.parse(String(init.body))).toMatchObject({ name: 'New Mix', public: false });
+        return mockJsonResponse(null, 204);
+      }
+      if (url.endsWith('/playlists/pl_99')) return mockJsonResponse(created);
+      if (url.endsWith('/me/playlists?limit=50')) return mockJsonResponse({ items: [], next: '/me/playlists?offset=50' });
+      if (url.endsWith('/me/playlists?offset=50')) return mockJsonResponse({ items: [created] });
       if (url.includes('/playlists/pl_99/items')) {
         return mockJsonResponse({
           items: [
@@ -82,10 +92,48 @@ describe('December 2026 Spotify Web API Personal Tier Compliance', () => {
     expect(items.length).toBe(2);
     expect(items[0]?.track?.name).toBe('2026 Item Field Track');
     expect(items[1]?.episode?.name).toBe('Fallback Track Field Episode');
-    expect(calls[0]?.url).toContain('/v1/me/playlists');
-    expect(calls[0]?.url).not.toContain('/users/');
-    expect(calls[1]?.url).toContain('/v1/playlists/pl_99/items?additional_types=track,episode');
+    expect(pl.name).toBe('New Mix');
+    expect(calls.filter(c => c.method === 'POST').map(c => c.url)).toEqual(['https://api.spotify.com/v1/me/playlists']);
+    expect(calls.map(c => c.method)).toEqual(['GET', 'POST', 'GET', 'GET', 'GET', 'PUT', 'GET', 'GET', 'GET', 'GET']);
+    expect(calls.at(-1)?.url).toContain('/v1/playlists/pl_99/items?additional_types=track,episode');
   });
+
+  it.each(['creation', 'detail', 'listing', 'unknown', 'collaborative', 'foreign', 'missing', 'after rename'])(
+    'protects a private clone when Spotify cannot verify visibility at %s',
+    async (failure) => {
+      const created = { id: 'copy', owner: { id: 'me' }, public: false, collaborative: false };
+      const writes: string[] = [];
+      const backend = new LiveSpotifyBackend('fixture', async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        const method = init?.method ?? 'GET';
+        if (method !== 'GET') writes.push(method + ' ' + path);
+        if (path === '/v1/me') return Response.json({ id: 'me' });
+        if (path === '/v1/playlists/source/items') return Response.json({ items: [{ item: { uri: 'spotify:track:test' } }] });
+        if (method === 'POST' && path === '/v1/me/playlists') {
+          expect(String(init?.body)).not.toContain('Personal');
+          return Response.json({ ...created, public: failure === 'creation' }, { status: 201 });
+        }
+        if (method === 'PUT' || method === 'DELETE') return new Response(null, { status: 204 });
+        if (path === '/v1/playlists/copy/items') return Response.json({ items: [] });
+        expect(init?.cache).toBe('no-store');
+        if (path === '/v1/playlists/copy') return Response.json({
+          ...created, public: failure === 'detail' || (failure === 'after rename' && writes.length > 1),
+        });
+        if (path === '/v1/me/playlists') return Response.json({ items: failure === 'missing' ? [] : [{
+          ...created, public: failure === 'unknown' ? null : failure === 'listing',
+          collaborative: failure === 'collaborative', owner: { id: failure === 'foreign' ? 'other' : 'me' },
+        }] });
+        throw new Error('Unexpected request');
+      });
+      const journal = backend.beginChanges();
+      await expect(backend.clonePlaylist('source', 'Personal')).rejects.toThrow(/private/);
+      backend.endChanges();
+      expect(writes).toEqual(['POST /v1/me/playlists', ...(failure === 'after rename' ? ['PUT /v1/playlists/copy'] : [])]);
+      expect(journal.created).toEqual(['copy']);
+      await backend.undoChanges(journal);
+      expect(writes.at(-1)).toBe('DELETE /v1/me/library');
+    },
+  );
 
   it('caps search at limit=10, reads immutable account_id on /me, and safely handles 204 No Content on /me/player', async () => {
     const urls: string[] = [];
@@ -273,6 +321,28 @@ describe('December 2026 Spotify Web API Personal Tier Compliance', () => {
     const prof = await backend.getProfile();
     expect(prof.accountId).toBe('retried_ok');
     expect(apiCalls).toBe(2);
+  });
+
+  it('reuses a completed refresh when a parallel Spotify request returns a late 401', async () => {
+    let finish!: (response: Response) => void;
+    const slow = new Promise<Response>(resolve => { finish = resolve; });
+    const rotate = vi.fn(async () => 'replacement');
+    let calls = 0;
+    const backend = new LiveSpotifyBackend('initial', {
+      onUnauthorized: rotate,
+      fetchImpl: async (_input, init) => {
+        calls++;
+        if (calls === 1) return slow;
+        if (new Headers(init?.headers).get('Authorization') === 'Bearer initial') return mockJsonResponse({}, 401);
+        return mockJsonResponse({ items: [] });
+      },
+    });
+    const first = backend.getTopTracks('long_term');
+    await backend.getTopArtists('long_term');
+    finish(mockJsonResponse({}, 401));
+    await expect(first).resolves.toEqual([]);
+    expect(calls).toBe(4);
+    expect(rotate).toHaveBeenCalledTimes(1);
   });
 
   it('restores playlists, unfollowed shows/artists, and saved albums via restoreSnapshot', async () => {
