@@ -62,6 +62,13 @@ interface RawSpotifyPlaylistEntry {
   track?: Record<string, unknown> | null;
 }
 
+interface PlaylistVisibility {
+  id?: string;
+  owner?: { id?: string; account_id?: string };
+  public?: boolean | null;
+  collaborative?: boolean;
+}
+
 function chunkArray<T>(arr: T[], size: number): T[][] {
   const chunks: T[][] = [];
   for (let i = 0; i < arr.length; i += size) {
@@ -556,29 +563,70 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     return collected;
   }
 
+  private ownsPlaylist(row: PlaylistVisibility): boolean {
+    const owner = row.owner?.account_id ?? row.owner?.id;
+    return !!owner && (owner === this.cachedAccountId || owner === this.profileId);
+  }
+
+  // The creation response can say private even when both subsequent reads say public.
+  private async verifyNewPrivatePlaylist(id: string): Promise<void> {
+    const matches = (row: PlaylistVisibility | null | undefined) =>
+      row?.id === id && this.ownsPlaylist(row) && row.public === false && row.collaborative === false;
+    const error = new Error('Spotify did not confirm a private playlist. No tracks were added. Check privacy in Spotify or undo the empty playlist.');
+    const detail = await this.request<PlaylistVisibility>('/playlists/' + encodeURIComponent(id), { cache: 'no-store' });
+    if (!matches(detail)) throw error;
+    let path: string | null = '/me/playlists?limit=50';
+    for (let page = 0; path && page < MAX_PLAYLISTS / 50; page++) {
+      const result: { items?: PlaylistVisibility[]; next?: string | null } =
+        await this.request(path, { cache: 'no-store' });
+      const row = result?.items?.find(item => item?.id === id);
+      if (row) {
+        if (!matches(row)) throw error;
+        return;
+      }
+      path = result?.next ?? null;
+    }
+    throw error;
+  }
+
   // 2026 active endpoint: POST /v1/me/playlists (NEVER /users/{id}/playlists)
   public async createPlaylist(input: {
     name: string;
     description?: string;
     isPublic?: boolean;
   }): Promise<Playlist> {
-    const created = await this.request<Record<string, unknown>>('/me/playlists', {
+    if (!this.cachedAccountId) await this.getProfile();
+    const isPublic = input.isPublic === true;
+    const description = input.description ?? 'Created with Soundcheck';
+    const created = await this.request<PlaylistVisibility & Record<string, unknown>>('/me/playlists', {
       method: 'POST',
       body: JSON.stringify({
-        name: input.name,
-        description: input.description ?? 'Created with Soundcheck',
-        public: input.isPublic ?? false,
+        name: isPublic ? input.name : 'Soundcheck',
+        description: isPublic ? description : '',
+        public: isPublic,
       }),
     });
     const id = String(created.id ?? '');
     if (!id) throw new Error('Spotify did not return the new playlist ID. Refresh before creating another copy.');
+    if (!this.ownsPlaylist(created) || this.cachedSnapshot.playlists.some(p => p.id === id) || this.journal?.created.includes(id)) {
+      throw new Error('Spotify did not confirm a new playlist owned by you. Check Spotify before retrying.');
+    }
+    // Record the empty list before the follow-up reads so a partial action has a safe undo.
     this.journal?.created.push(id);
     this.journal?.orders.push({ id, before: [], after: [] });
+    if (!isPublic) {
+      if (created.public !== false || created.collaborative !== false) {
+        throw new Error('Spotify did not confirm private creation. Undo the empty playlist before retrying.');
+      }
+      await this.verifyNewPrivatePlaylist(id);
+      await this.updatePlaylistDetails(id, { name: input.name, description, isPublic: false });
+      await this.verifyNewPrivatePlaylist(id);
+    }
     return {
       id,
       uri: String(created.uri ?? `spotify:playlist:${id}`),
-      name: String(created.name ?? input.name),
-      description: String(created.description ?? input.description ?? ''),
+      name: input.name,
+      description,
       ownerId: this.cachedAccountId,
       ownerName: 'You',
       collaborative: false,

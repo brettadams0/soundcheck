@@ -189,7 +189,11 @@ it('checks new playlists for external edits before undoing a split', async () =>
       deletes++;
       return new Response(null, { status: 204 });
     }
-    if (init?.method === 'POST') return Response.json({ id: String(++created) });
+    const row = (id: string) => ({ id, owner: { id: 'me' }, public: false, collaborative: false });
+    if (String(input).endsWith('/me')) return Response.json({ id: 'me' });
+    if (init?.method === 'POST') return Response.json(row(String(++created)));
+    if (String(input).includes('/me/playlists?')) return Response.json({ items: [row('1'), row('2')] });
+    if (!String(input).endsWith('items?additional_types=track,episode&limit=50')) return Response.json(row(String(created)));
     return Response.json({ items: String(input).includes('/playlists/1/') ? [] : [{ item: { uri: 'spotify:track:new' } }] });
   });
   const journal = backend.beginChanges();

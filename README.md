@@ -49,6 +49,10 @@ In PowerShell set `$env:VITE_BASE_PATH='/soundcheck/'` before building. Browser 
 
 Put your ZIP or JSON files directly in the ignored `local-data/` directory. After the production build, run `npm run check:local`. It skips if there are no files. A fresh browser blocks external requests, imports the archive, opens the six tools and checks pages, tabs, PNG and SVG export. Where data permits, it also opens and cancels Workbench and Podcast previews for clone, shuffle, sort, duplicates, rules, merge, Sonic Bridge, finished episodes and commute queues. It reports timings and empty states without printing personal records or saving screenshots or traces. It never confirms a write. Remove your files when finished. Keep exports, browser profiles, tokens and personal screenshots out of Git.
 
+## Private Spotify playlists
+
+When creating a private Spotify playlist, Soundcheck first requests an empty list named “Soundcheck”. It checks ownership and privacy in both the playlist details and your playlist library before sending the requested name and description. It checks again before adding songs. If verification fails, inspect the empty list in Spotify or undo the partial action from History. Spotify may report a new list as public even after accepting a private creation request.
+
 ## Live verification checklist
 
 1. Sign in personally. Check account identity, library counts, chart periods and podcast progress. Initial sync preloads up to eight owned playlists of at most 200 items each. Select larger lists in Workbench to load every page before editing. Sync caps are 2,000 likes, 500 saved episodes, 200 playlists, 200 each of followed artists, shows and albums, and progress lookups for up to 15 shows.

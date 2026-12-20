@@ -65,6 +65,50 @@ test('song statistics distinguish recent repeats, rank-only songs and a failed S
   expect(writes).toEqual([]);
 });
 
+test('private ranking export stops on a public read-back and offers undo for the empty list', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('soundcheck_token_bundle', JSON.stringify({
+    clientId: 'fixture', accessToken: 'fixture', expiresAt: Date.now() + 3600000,
+  })));
+  const placeholder = { id: 'copy', name: 'Soundcheck', owner: { id: 'fixture' }, collaborative: false, items: { total: 0 } };
+  const writes: string[] = [];
+  let created = false;
+  await page.route('https://api.spotify.com/**', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname;
+    if (req.method() !== 'GET') {
+      writes.push(req.method() + ' ' + path);
+      if (req.method() === 'POST' && path === '/v1/me/playlists') {
+        expect(req.postDataJSON()).toEqual({ name: 'Soundcheck', description: '', public: false });
+        created = true;
+        return route.fulfill({ status: 201, json: { ...placeholder, public: false } });
+      }
+      if (req.method() === 'DELETE' && path === '/v1/me/library') {
+        expect(url.searchParams.get('uris')).toBe('spotify:playlist:copy');
+        created = false;
+        return route.fulfill({ status: 204 });
+      }
+      return route.abort();
+    }
+    if (path === '/v1/me') return route.fulfill({ json: { id: 'fixture' } });
+    if (path === '/v1/me/player') return route.fulfill({ status: 204 });
+    if (path === '/v1/me/top/tracks') return route.fulfill({ json: { items: [{ id: '1'.repeat(22), name: 'Test song' }] } });
+    if (path === '/v1/playlists/copy') return route.fulfill({ json: { ...placeholder, public: true } });
+    if (path === '/v1/me/playlists') return route.fulfill({ json: { items: created ? [{ ...placeholder, public: true }] : [] } });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto('#/analytics');
+  await page.getByTestId('save-top-playlist-btn').click();
+  await page.getByTestId('dry-run-confirm').click();
+  await expect(page.locator('.toast-stack')).toContainText('No tracks were added');
+  expect(writes).toEqual(['POST /v1/me/playlists']);
+  await page.reload();
+  await page.getByTestId('history-btn').click();
+  await page.getByRole('button', { name: 'Undo & Restore' }).click();
+  await expect.poll(() => created).toBe(false);
+  expect(writes).toEqual(['POST /v1/me/playlists', 'DELETE /v1/me/library']);
+});
+
 test('Spotify rankings work during sync and older likes use save dates only', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('soundcheck_token_bundle', JSON.stringify({
     clientId: 'fixture', accessToken: 'fixture', expiresAt: Date.now() + 3600000,
