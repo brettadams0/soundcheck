@@ -159,14 +159,14 @@ describe('PII Sanitization & 2015–2022 Skip Heuristic', () => {
     expect(JSON.stringify(parsed.streams)).not.toContain('203.0.113.10');
     expect(JSON.stringify(parsed.streams)).not.toContain('secret_user');
 
-    // Both Extended and 1-Year podcast shows & episodes populate library cleanly
-    expect(parsed.library.followedShows.map((s) => s.name)).toEqual(
-      expect.arrayContaining(['99% Invisible', 'Song Exploder']),
-    );
-    expect(parsed.library.savedEpisodes.length).toBe(2);
+    // The library file lists no podcasts, so played ones stay in the history only.
+    expect(parsed.streams.filter((s) => s.contentType === 'podcast').map((s) => s.showName).sort())
+      .toEqual(['99% Invisible', 'Song Exploder']);
+    expect(parsed.library.followedShows).toEqual([]);
+    expect(parsed.library.savedEpisodes).toEqual([]);
   });
 
-  it('counts podcast plays, minutes, shows, completion, and library entries accurately across Extended and 1-Year export formats', () => {
+  it('counts podcast plays, minutes, shows, and completion accurately across Extended and 1-Year export formats', () => {
     const extendedPodcasts = JSON.stringify([
       // Multi-session listen on same episode (10m partial, then 20m finished)
       {
@@ -224,20 +224,8 @@ describe('PII Sanitization & 2015–2022 Skip Heuristic', () => {
 
     expect(parsed.summary.podcastEvents).toBe(5);
     expect(parsed.summary.musicEvents).toBe(0);
-    expect(parsed.library.followedShows.length).toBe(2);
-
-    const tthShow = parsed.library.followedShows.find((s) => s.name === 'Twenty Thousand Hertz');
-    expect(tthShow?.lastReleaseDate).toBe(''); // Listening dates cannot establish release dates.
-    expect(tthShow?.totalEpisodes).toBe(2);
-
-    const loopsEp = parsed.library.savedEpisodes.find((e) => e.uri === 'spotify:episode:ep_loops');
-    expect(loopsEp?.resumePoint.fullyPlayed).toBe(true);
-    expect(loopsEp?.resumePoint.resumePositionMs).toBe(1_800_000); // accumulated 10m + 20m
-
-    const ddShow = parsed.library.followedShows.find((s) => s.name === 'Darknet Diaries');
-    expect(ddShow).toBeDefined();
-    expect(ddShow?.lastReleaseDate).toBe('');
-    expect(loopsEp?.releaseDate).toBe('');
+    expect(parsed.library.followedShows).toEqual([]);
+    expect(parsed.library.savedEpisodes).toEqual([]);
 
     const analytics = computeAnalytics(parsed.streams, parsed.library, 'all', 'all');
     expect(analytics.podcastMinutes).toBe(94); // (600+1200+1080+2700+30)s = 5610s = 93.5m -> 94m

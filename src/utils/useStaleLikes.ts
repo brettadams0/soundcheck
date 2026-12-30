@@ -24,7 +24,8 @@ export function useStaleLikes(months: number, enabled = true) {
     let history = streams;
     let latest = coverage.latest;
     if (dataMode === 'live' || (dataMode === 'export' && library.likedTracks.some(t => /^spotify:track:[a-zA-Z0-9]{22}$/.test(t.uri)))) {
-      const identified = streams.filter(e => /^spotify:track:[a-zA-Z0-9]{22}$/.test(e.uri));
+      // An ID matched by name proves that a song was played. It cannot prove that the others were not.
+      const identified = streams.filter(e => !e.idFromName && /^spotify:track:[a-zA-Z0-9]{22}$/.test(e.uri));
       history = identified;
       const verified = musicCoverage(identified);
       latest = verified.latest;
@@ -43,7 +44,7 @@ export function useStaleLikes(months: number, enabled = true) {
       : ' Missing plays can affect results.';
     return {
       candidates: findStaleLikedTracks(history === streams ? library.likedTracks :
-        library.likedTracks.filter(t => /^spotify:track:[a-zA-Z0-9]{22}$/.test(t.uri)), history, months, 6, recent),
+        library.likedTracks.filter(t => /^spotify:track:[a-zA-Z0-9]{22}$/.test(t.uri)), history, months, 6, recent, streams),
       blocked: false,
       note: source + ' through ' + through + '. Only songs saved at least six months ago are checked.' + extra,
     };

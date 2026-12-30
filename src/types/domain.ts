@@ -149,6 +149,8 @@ export interface StreamEvent {
   skipped: boolean;
   durationMs?: number;
   offline?: boolean;
+  /** The export row had no Spotify ID; this one was found by artist and title. */
+  idFromName?: true;
 }
 
 export interface VirtualFolder {
@@ -187,7 +189,15 @@ export interface LibrarySnapshot {
 export interface LiveUndo {
   removedUris: string[];
   created: string[];
-  orders: { id: string; before: string[]; after: string[] }[];
+  orders: {
+    id: string;
+    before: string[];
+    after: string[];
+    /** The list if a write whose reply never arrived did reach Spotify. */
+    maybe?: string[];
+    /** An undo started rewriting this list and has not finished. */
+    restoring?: boolean;
+  }[];
 }
 
 export interface ActionRecord {
@@ -213,6 +223,10 @@ export interface ImportSummary {
   podcastEvents: number;
   piiFieldsStripped: Record<string, number>;
   inferencesCount: number;
+  /** JSON files that could not be parsed. Missing history makes "unplayed" lists too long. */
+  unreadableFiles?: string[];
+  /** Absent on archives saved when imports still treated every played item as saved. */
+  savedItemsVerified?: true;
   dateMin: string;
   dateMax: string;
 }

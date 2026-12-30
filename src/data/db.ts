@@ -94,6 +94,25 @@ async function kvDelete(key: string): Promise<void> {
   }
 }
 
+/**
+ * Archives saved before `savedItemsVerified` treated every played episode, show and artist as saved,
+ * and guessed progress. The two sources can no longer be told apart, so drop what cannot be trusted.
+ */
+function distrustOldArchive(vault: VaultDataset): VaultDataset {
+  if (vault.importSummary.savedItemsVerified) return vault;
+  return {
+    ...vault,
+    library: {
+      ...vault.library,
+      followedArtists: [],
+      followedShows: vault.library.followedShows.filter(show => show.description !== 'Imported from Streaming History.'),
+      savedEpisodes: vault.library.savedEpisodes
+        .filter(ep => ep.releaseDate)
+        .map(ep => ({ ...ep, durationMs: 0, hasResumePoint: false, resumePoint: { fullyPlayed: false, resumePositionMs: 0 } })),
+    },
+  };
+}
+
 export const soundcheckDb = {
   async saveExportVault(dataset: VaultDataset): Promise<void> {
     // Defense-in-depth: scrub any stray PII keys before persisting to IndexedDB
@@ -107,7 +126,8 @@ export const soundcheckDb = {
   },
 
   async loadExportVault(): Promise<VaultDataset | null> {
-    return kvGet<VaultDataset>('export_vault');
+    const vault = await kvGet<VaultDataset>('export_vault');
+    return vault && distrustOldArchive(vault);
   },
 
   async clearExportVault(): Promise<void> {

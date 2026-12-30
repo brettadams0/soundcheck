@@ -1139,7 +1139,11 @@ export function computeEntityStats(
     spotifyUrl = show?.spotifyUrl ?? spotifyUrl;
     imageUrl = show?.imageUrl ?? mediaMaps.showImageByName.get(title.toLowerCase());
     description = show?.description;
-    metadataBadges = show ? [show.category, `~${show.avgEpisodeMin}m avg`, `${show.totalEpisodes} episodes`] : [];
+    metadataBadges = show ? [
+      show.category,
+      show.avgEpisodeMin ? `~${show.avgEpisodeMin}m avg` : '',
+      show.totalEpisodes ? `${show.totalEpisodes} episodes` : '',
+    ].filter(Boolean) : [];
     matchingEvents = streams.filter(
       (ev) => ev.contentType === 'podcast' && ev.showName?.toLowerCase() === title.toLowerCase(),
     );
@@ -1149,21 +1153,22 @@ export function computeEntityStats(
       library.savedEpisodes.find((e) => e.id === ref.id || e.uri === ref.id) ??
       liveData?.showEpisodes?.find((e) => e.id === ref.id || e.uri === ref.id) ??
       library.playlists.flatMap(p => p.items).find(i => i.episode?.id === ref.id || i.episode?.uri === ref.id)?.episode;
-    title = ep?.name ?? ref.id;
-    subtitle = ep ? `${ep.showName} · ${ep.publisher}` : 'Podcast Episode';
+    const played = ep ? undefined : streams.find(ev => ev.contentType === 'podcast' && ev.uri === ref.id && ev.episodeName);
+    title = ep?.name ?? played?.episodeName ?? ref.id;
+    subtitle = ep ? `${ep.showName} · ${ep.publisher}` : played?.showName ?? 'Podcast Episode';
     spotifyUrl = ep?.spotifyUrl ?? spotifyUrl;
-    durationMs = ep?.durationMs;
+    durationMs = ep?.durationMs || undefined;
     imageUrl = ep?.imageUrl ?? mediaMaps.episodeImageByUri.get(ep?.uri ?? ref.id);
     description = ep?.description;
     if (ep) {
       const pct = Math.round((ep.resumePoint.resumePositionMs / Math.max(1, ep.durationMs)) * 100);
       metadataBadges = [
         ep.hasResumePoint === false ? 'Progress unavailable' : ep.resumePoint.fullyPlayed ? 'Finished' : `${pct}% played`,
-        `${Math.round(ep.durationMs / 60_000)} min`,
-      ];
+        durationMs ? `${Math.round(durationMs / 60_000)} min` : '',
+      ].filter(Boolean);
     }
     matchingEvents = streams.filter(
-      (ev) => ev.contentType === 'podcast' && (ev.uri === ep?.uri || ev.episodeName === ep?.name),
+      (ev) => ev.contentType === 'podcast' && (ev.uri === (ep?.uri ?? ref.id) || (ep && ev.episodeName === ep.name)),
     );
     playlistsContaining = library.playlists
       .filter((p) => p.items.some((i) => i.uri === ep?.uri))

@@ -21,7 +21,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
-import type { SmartRuleCondition } from '../types/domain';
+import type { PlaylistItem, SmartRuleCondition } from '../types/domain';
 import {
   auditArtistsAndAlbums,
   buildSonicBridge,
@@ -175,7 +175,16 @@ export const WorkbenchPage: React.FC = () => {
     [library.likedTracks, library.playlists],
   );
   const unavailable = useMemo(() => findUnavailableItems(library), [library]);
-  const hygiene = useMemo(() => auditArtistsAndAlbums(library, streams), [library, streams]);
+  const hygiene = useMemo(
+    () => auditArtistsAndAlbums(library, streams, dataMode === 'live' ? Date.now() : undefined),
+    [library, streams, dataMode],
+  );
+  // Spotify's API cannot add local files, so leave them out of new playlists instead of failing halfway.
+  const copyable = (items: PlaylistItem[]) => {
+    const kept = dataMode === 'live' ? items.filter(i => !i.isLocal && !i.track?.isLocal) : items;
+    const left = items.length - kept.length;
+    return { kept, warnings: left ? [`${left} local ${left === 1 ? 'file is' : 'files are'} left out. Spotify only adds local files in its own app.`] : [] };
+  };
   const perfectFits = useMemo(
     () => (tab === 'recommend' && selectedPlaylist && !selectedPlaylist.itemsPending ? recommendPerfectFitMusic(selectedPlaylist, library, streams) : []),
     [tab, selectedPlaylist, library, streams],
@@ -1206,7 +1215,11 @@ export const WorkbenchPage: React.FC = () => {
                   <div className="callout callout-danger">
                     <div className="stack-sm flex-1">
                       <strong>{unavailable.likedUnavailable.length} Unavailable Liked Cuts</strong>
-                      <span className="text-xs muted">Region-locked or delisted tracks that silently skip.</span>
+                      <span className="text-xs muted">
+                        {dataMode === 'export' ? 'Your export does not say which songs Spotify still plays.'
+                          : dataMode === 'live' ? 'Only songs Spotify marks as unavailable. It does not mark every one.'
+                            : 'Songs Spotify no longer plays in this library.'}
+                      </span>
                     </div>
                     {unavailable.likedUnavailable.length > 0 && (
                       <button
@@ -1241,18 +1254,22 @@ export const WorkbenchPage: React.FC = () => {
 
                 <section className="card stack-md">
                   <div>
-                    {liveOnly && <p>Recent music alone can’t establish which artists or albums are unplayed.</p>}
                     <div className="section-label">Listening coverage</div>
                     <h3 className="card-title">Followed Artists &amp; Saved Albums</h3>
                   </div>
+                  <p className="text-sm muted" data-testid="hygiene-note">
+                    {hygiene.artistsChecked && hygiene.albumsChecked
+                      ? 'Plays are matched by name. Guest appearances and plays outside this history are not counted.'
+                      : `This needs at least 12 months of Extended Streaming History${dataMode === 'live' ? ' that ends within the last 30 days' : ''}. A shorter history makes nearly everything look unplayed.`}
+                  </p>
                   <div className="callout">
                     <div className="stack-sm flex-1">
-                      <strong>{hygiene.unplayedArtists.length} followed artists absent from this history</strong>
-                      <span className="text-xs muted">
+                      <strong>{hygiene.artistsChecked ? `${hygiene.unplayedArtists.length} followed artists absent from this history` : 'Followed artists not checked'}</strong>
+                      {hygiene.artistsChecked && <span className="text-xs muted">
                         {hygiene.unplayedArtists.map((a) => a.name).join(', ') || 'No unmatched artists.'}
-                      </span>
+                      </span>}
                     </div>
-                    {!(dataMode === 'live' && liveAnalyticsScope === 'live_api') && hygiene.unplayedArtists.length > 0 && (
+                    {hygiene.unplayedArtists.length > 0 && (
                       <button
                         type="button"
                         className="btn btn-sm"
@@ -1260,9 +1277,9 @@ export const WorkbenchPage: React.FC = () => {
                           requestMutation(
                             {
                               title: 'Unfollow Dormant Artists',
-                              summary: `Unfollow ${hygiene.unplayedArtists.length} artists with zero streams in your history.`,
+                              summary: `Unfollow ${hygiene.unplayedArtists.length} artists with no play in this history.`,
                               targetName: 'Followed Artists',
-                              warnings: [],
+                              warnings: ['Check this list. Plays outside this history and guest appearances are not counted.'],
                               actionType: 'unfollow_artists',
                               diffs: hygiene.unplayedArtists.map((a) => ({
                                 op: 'remove',
@@ -1284,10 +1301,10 @@ export const WorkbenchPage: React.FC = () => {
 
                   <div className="callout">
                     <div className="stack-sm flex-1">
-                      <strong>{hygiene.unplayedAlbums.length} albums absent from this history</strong>
-                      <span className="text-xs muted">Saved albums with zero listening events in history.</span>
+                      <strong>{hygiene.albumsChecked ? `${hygiene.unplayedAlbums.length} albums absent from this history` : 'Saved albums not checked'}</strong>
+                      {hygiene.albumsChecked && <span className="text-xs muted">Saved albums with no play in this history.</span>}
                     </div>
-                    {!(dataMode === 'live' && liveAnalyticsScope === 'live_api') && hygiene.unplayedAlbums.length > 0 && (
+                    {hygiene.unplayedAlbums.length > 0 && (
                       <button
                         type="button"
                         className="btn btn-sm"
@@ -1295,9 +1312,9 @@ export const WorkbenchPage: React.FC = () => {
                           requestMutation(
                             {
                               title: 'Remove albums absent from this history',
-                              summary: `Remove ${hygiene.unplayedAlbums.length} untouched saved albums.`,
+                              summary: `Remove ${hygiene.unplayedAlbums.length} saved albums with no play in this history.`,
                               targetName: 'Saved Albums',
-                              warnings: [],
+                              warnings: ['Check this list. Plays outside this history and guest appearances are not counted.'],
                               actionType: 'remove_albums',
                               diffs: hygiene.unplayedAlbums.map((a) => ({
                                 op: 'remove',
@@ -1669,16 +1686,20 @@ export const WorkbenchPage: React.FC = () => {
                     data-testid="merge-playlists-btn"
                     disabled={!diffResult || selectedPlaylist.id === comparePlaylist.id || (selectedPlaylist.items.length === 0 && comparePlaylist.items.length === 0)}
                     onClick={() => {
-                      const items = new Map([...selectedPlaylist.items, ...comparePlaylist.items].map(item => [item.uri, item]));
+                      const { kept: mergeable, warnings } = copyable([...selectedPlaylist.items, ...comparePlaylist.items]);
+                      const items = new Map(mergeable.map(item => [item.uri, item]));
                       const mergedUris = Array.from(items.keys());
-                      if (mergedUris.length === 0) return;
+                      if (mergedUris.length === 0) {
+                        pushToast('Only local files here. Spotify cannot add those to a new playlist.');
+                        return;
+                      }
                       const name = `${selectedPlaylist.name} + ${comparePlaylist.name}`;
                       requestMutation(
                         {
                           title: `Merge into "${name}"`,
                           summary: `Create one playlist with ${mergedUris.length} unique items.`,
                           targetName: name,
-                          warnings: [],
+                          warnings,
                           actionType: 'merge_playlists',
                           diffs: Array.from(items.values(), item => ({
                             op: 'add',
@@ -1718,7 +1739,9 @@ export const WorkbenchPage: React.FC = () => {
                   </select>
                 </div>
                 <div className="row-wrap">
-                  {Object.entries(splitBuckets).map(([bucket, items]) => (
+                  {Object.entries(splitBuckets).map(([bucket, all]) => {
+                    const { kept: items, warnings } = copyable(all);
+                    return items.length > 0 && (
                     <button
                       data-testid="split-bucket-btn"
                       key={bucket}
@@ -1730,7 +1753,7 @@ export const WorkbenchPage: React.FC = () => {
                             title: `Create Split Playlist: ${selectedPlaylist.name} — ${bucket}`,
                             summary: `Extract ${items.length} items from bucket "${bucket}".`,
                             targetName: `${selectedPlaylist.name} — ${bucket}`,
-                            warnings: [],
+                            warnings,
                             actionType: 'split_playlist',
                             diffs: items.map((it) => ({
                               op: 'add',
@@ -1750,7 +1773,7 @@ export const WorkbenchPage: React.FC = () => {
                     >
                       {bucket} ({items.length})
                     </button>
-                  ))}
+                  );})}
                 </div>
               </section>
             </div>
