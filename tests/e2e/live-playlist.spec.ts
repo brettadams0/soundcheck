@@ -282,6 +282,7 @@ test('re-reads the saved order, persists undo across reloads and never writes ou
   const original = [tracks[0]!, tracks[1]!, tracks[0]!, tracks[2]!];
   let order = [...original];
   let revision = 1;
+  let loseReply = false;
   const writes: string[] = [];
   await page.route('https://api.spotify.com/**', async route => {
     const req = route.request();
@@ -296,6 +297,10 @@ test('re-reads the saved order, persists undo across reloads and never writes ou
         order.splice(body.insert_before > body.range_start ? body.insert_before - 1 : body.insert_before, 0, moved!);
       }
       revision++;
+      if (loseReply) {
+        loseReply = false;
+        return route.abort();
+      }
       return route.fulfill({ json: { snapshot_id: String(revision) } });
     }
     if (path === '/v1/me') return route.fulfill({ json: { id: 'fixture', display_name: 'Fixture' } });
@@ -347,5 +352,16 @@ test('re-reads the saved order, persists undo across reloads and never writes ou
   await id('dedupe-remove-btn').click();
   await expect(id('dry-run-modal')).toContainText('#3');
   await checkAndUndo(['Zulu', 'Alpha', 'Echo']);
-  expect(writes).toEqual(Array(8).fill('PUT /v1/playlists/own/items'));
+  // Spotify applies this edit, but the browser never hears back.
+  loseReply = true;
+  await id('dedupe-remove-btn').click();
+  await id('dry-run-confirm').click();
+  await expect(page.locator('.toast-stack')).toContainText('Partial edit');
+  expect(order.map(t => t.name)).toEqual(['Zulu', 'Alpha', 'Echo']);
+  await page.reload();
+  await id('history-btn').click();
+  await page.getByRole('button', { name: 'Undo & Restore' }).click();
+  await expect(page.locator('.toast-stack')).toContainText('Undid');
+  expect(order.map(t => t.name)).toEqual(initial);
+  expect(writes).toEqual(Array(10).fill('PUT /v1/playlists/own/items'));
 });

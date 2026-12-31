@@ -1,8 +1,12 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ShieldCheck, X } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import { useEscapeKey } from '../utils/useEscapeKey';
 import { useDialogFocus } from '../utils/useDialogFocus';
+
+const SAVED_DATE_ACTIONS = new Set([
+  'dedupe_liked', 'prune_stale', 'prune_stale_likes', 'remove_albums', 'remove_skipped_likes', 'sweep_episodes', 'sweep_unavailable',
+]);
 
 export const DryRunModal: React.FC = () => {
   const { dataMode, pendingMutation, isMutating, confirmMutation, cancelMutation } = useSoundcheck();
@@ -11,6 +15,8 @@ export const DryRunModal: React.FC = () => {
   useEscapeKey(isOpen && !isMutating, cancelMutation);
   useDialogFocus(isOpen, panelRef);
   const [page, setPage] = useState(0);
+  // This dialog stays mounted between previews.
+  useEffect(() => setPage(0), [pendingMutation]);
   const pageSize = 40;
   const start = page * pageSize;
   if (!pendingMutation) return null;
@@ -44,6 +50,7 @@ export const DryRunModal: React.FC = () => {
             type="button"
             className="btn btn-ghost btn-icon"
             onClick={cancelMutation}
+            disabled={isMutating}
             aria-label="Cancel preview"
           >
             <X size={18} />
@@ -97,6 +104,7 @@ export const DryRunModal: React.FC = () => {
               {dataMode === 'live' && plan.actionType === 'upload_cover'
                 ? 'Spotify cannot restore the old artwork. Save a copy before continuing.'
                 : 'Undo this edit in Action History. Restore the most recent edit first.'}
+              {dataMode === 'live' && SAVED_DATE_ACTIONS.has(plan.actionType) && ' Undo saves these again, so Spotify will show today as the saved date.'}
             </p>
           </div>
         </div>

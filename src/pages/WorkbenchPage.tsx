@@ -315,7 +315,7 @@ export const WorkbenchPage: React.FC = () => {
         title: `Shuffle ("${selectedPlaylist.name}")`,
         summary: `Spread artists across ${uris.length} items.`,
         targetName: selectedPlaylist.name,
-        warnings: [],
+        warnings: dataMode === 'live' ? ['Spotify will rewrite the playlist. Added dates and contributor names may change.'] : [],
         actionType: 'shuffle_playlist',
         diffs: shuffled.map((item, idx) => ({
           op: 'move',
@@ -338,7 +338,7 @@ export const WorkbenchPage: React.FC = () => {
         title: `Apply "${sortBy}" Order to "${selectedPlaylist.name}"`,
         summary: `Persist sorted order of ${uris.length} items.`,
         targetName: selectedPlaylist.name,
-        warnings: [],
+        warnings: dataMode === 'live' ? ['Spotify will rewrite the playlist. Added dates and contributor names may change.'] : [],
         actionType: 'sort_playlist',
         diffs: sortedItems.map((item, i) => ({
           op: 'move',
