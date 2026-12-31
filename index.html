@@ -9,6 +9,21 @@
       content="See what you actually listen to on Spotify, clean up stale tracks and podcast backlogs, and preview every edit before it touches your library."
     />
     <meta name="theme-color" content="#FAF8F4" />
+    <script>
+      (() => {
+        let saved;
+        try { saved = localStorage.getItem('soundcheck_theme'); } catch {}
+        const theme = saved === 'paper' || saved === 'tape'
+          ? saved
+          : matchMedia('(prefers-color-scheme: dark)').matches ? 'tape' : 'paper';
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').content = theme === 'tape' ? '#141413' : '#FAF8F4';
+      })();
+    </script>
+    <style>
+      html { background-color: var(--bg-canvas, #FAF8F4); }
+      html[data-theme="tape"] { background-color: var(--bg-canvas, #141413); }
+    </style>
     <meta property="og:title" content="Soundcheck — Spotify listening stats &amp; library tools" />
     <meta
       property="og:description"
