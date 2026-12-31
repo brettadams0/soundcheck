@@ -160,7 +160,7 @@ export const DataPage: React.FC = () => {
               <div className="stack-sm">
                 <strong>Spotify app allowlist limit</strong>
                 <p className="text-xs">
-                  Spotify denied access. Check that your account is allowed to use this app and that it has the required permissions. If you have your own Spotify app, you can connect its client ID below.
+                  Spotify Personal access is limited to the app owner and up to five people they approve. Explore the practice library or import an export without signing in. If you have your own Spotify app, you can connect its client ID below.
                 </p>
               </div>
             </div>

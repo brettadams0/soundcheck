@@ -1,8 +1,13 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ShieldCheck, X } from 'lucide-react';
 import { useSoundcheck } from '../store/SoundcheckContext';
 import { useEscapeKey } from '../utils/useEscapeKey';
 import { useDialogFocus } from '../utils/useDialogFocus';
+
+const SAVED_DATE_ACTIONS = new Set([
+  'dedupe_liked', 'prune_stale', 'prune_stale_likes', 'remove_albums', 'remove_skipped_likes', 'sweep_episodes', 'sweep_unavailable',
+]);
+const REWRITE_ACTIONS = new Set(['dedupe_playlist', 'shuffle_playlist', 'sort_playlist']);
 
 export const DryRunModal: React.FC = () => {
   const { dataMode, pendingMutation, isMutating, confirmMutation, cancelMutation } = useSoundcheck();
@@ -11,11 +16,16 @@ export const DryRunModal: React.FC = () => {
   useEscapeKey(isOpen && !isMutating, cancelMutation);
   useDialogFocus(isOpen, panelRef);
   const [page, setPage] = useState(0);
+  // This dialog stays mounted between previews.
+  useEffect(() => setPage(0), [pendingMutation]);
   const pageSize = 40;
   const start = page * pageSize;
   if (!pendingMutation) return null;
 
   const { plan } = pendingMutation;
+  const warnings = dataMode === 'live' && REWRITE_ACTIONS.has(plan.actionType)
+    ? [...plan.warnings, 'An interrupted rewrite can leave the playlist shorter until you undo it.']
+    : plan.warnings;
   const removes = plan.diffs.filter((d) => d.op === 'remove').length;
   const adds = plan.diffs.filter((d) => d.op === 'add').length;
   const moves = plan.diffs.filter((d) => d.op === 'move' || d.op === 'update').length;
@@ -44,6 +54,7 @@ export const DryRunModal: React.FC = () => {
             type="button"
             className="btn btn-ghost btn-icon"
             onClick={cancelMutation}
+            disabled={isMutating}
             aria-label="Cancel preview"
           >
             <X size={18} />
@@ -58,11 +69,11 @@ export const DryRunModal: React.FC = () => {
             {moves > 0 && <span className="badge badge-brass">{moves} update/reorder</span>}
           </div>
 
-          {plan.warnings.length > 0 && (
+          {warnings.length > 0 && (
             <div className="callout callout-warn">
               <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
               <div className="stack-sm">
-                {plan.warnings.map((w, i) => (
+                {warnings.map((w, i) => (
                   <p key={i}>{w}</p>
                 ))}
               </div>
@@ -97,6 +108,7 @@ export const DryRunModal: React.FC = () => {
               {dataMode === 'live' && plan.actionType === 'upload_cover'
                 ? 'Spotify cannot restore the old artwork. Save a copy before continuing.'
                 : 'Undo this edit in Action History. Restore the most recent edit first.'}
+              {dataMode === 'live' && SAVED_DATE_ACTIONS.has(plan.actionType) && ' Undo saves these again, so Spotify will show today as the saved date.'}
             </p>
           </div>
         </div>

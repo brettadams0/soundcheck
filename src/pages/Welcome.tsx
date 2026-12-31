@@ -46,7 +46,7 @@ export function Welcome() {
           <button className="range-link" onClick={() => window.location.reload()}>Retry Spotify sync</button>
         )}
         {hasExportVault && <button className="range-link" onClick={() => void switchDataMode('export')}>Reopen saved export</button>}
-        <div className="privacy-note"><LockKeyhole size={15} /> Signing in leaves your library unchanged.</div>
+        <div className="privacy-note"><LockKeyhole size={15} /> Spotify sign-in is for approved accounts. You can preview any edit before applying it.</div>
         <button className="range-link practice-link" disabled={isImporting}
           onClick={() => void switchDataMode('sample')} data-testid="try-library">
           <Disc3 size={18} /> Explore a practice library <ArrowUpRight size={15} />

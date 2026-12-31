@@ -1,5 +1,7 @@
 import { unzipSync, strFromU8 } from 'fflate';
 import type {
+  Album,
+  Artist,
   Episode,
   ImportSummary,
   LibrarySnapshot,
@@ -61,12 +63,31 @@ function normalizeOneYearTimestamp(raw: string): string {
   return colonCount >= 2 ? `${datePart}T${timePart}Z` : `${datePart}T${timePart}:00Z`;
 }
 
+interface AccountRow {
+  iso: string;
+  msPlayed: number;
+  title: string;
+  creator: string;
+  isPodcast: boolean;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const records = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : []);
+
+/** Account Data rows carry names but no Spotify ID, so the two formats can only be compared by name. */
+const nameKey = (isPodcast: boolean, creator: string, title: string) =>
+  JSON.stringify([isPodcast, creator.trim().toLowerCase(), title.trim().toLowerCase()]);
+const playKey = (name: string, ts: string, msPlayed: number) => `${ts.slice(0, 16)}|${msPlayed}|${name}`;
+
 /**
  * Pure parser for Spotify Extended Streaming History & 1-Year Account Data exports.
  * Supports `.zip` archives (`my_spotify_data.zip`) AND loose `.json` files.
  * - Immediately strips all PII fields (`ip_addr`, `ip_addr_decrypted`, `user_agent_decrypted`, `username`, etc.)
  * - Deduplicates overlapping timestamps across multiple JSON shards
  * - Applies verified 2015-2022 skipped-track heuristic
+ * - Reads saved and followed items only from `YourLibrary.json`. History shows that something played,
+ *   not that it was saved, followed or finished, and it carries no resume position.
  */
 export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportResult {
   const jsonEntries: { name: string; text: string }[] = [];
@@ -93,85 +114,14 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
   const savedTracks = new Map<string, string | undefined>();
   const trackCatalog = new Map<string, Track>();
   const showsMap = new Map<string, Show>();
-  const showEpisodeUris = new Map<string, Set<string>>();
-  const showPlayStats = new Map<string, { ms: number; plays: number }>();
   const episodesMap = new Map<string, Episode>();
+  const artists: Artist[] = [];
+  const albums: Album[] = [];
+  const accountRows: AccountRow[] = [];
+  const unreadableFiles: string[] = [];
+  let duplicatesRemoved = 0;
   const playlists: Playlist[] = [];
   const inferences: string[] = [];
-
-  const registerPodcastFromStream = (
-    uri: string,
-    episodeName: string,
-    showName: string,
-    msPlayed: number,
-    skipped: boolean,
-  ) => {
-    const resolvedShow = showName.trim() || 'Podcast';
-    const resolvedEpisode = episodeName.trim() || 'Unknown Episode';
-    const showKey = resolvedShow.toLowerCase();
-    const sid = showsMap.get(showKey)?.id ?? makeSlugId('show', resolvedShow);
-
-    const epUris = showEpisodeUris.get(showKey) ?? new Set<string>();
-    epUris.add(uri);
-    showEpisodeUris.set(showKey, epUris);
-
-    const stats = showPlayStats.get(showKey) ?? { ms: 0, plays: 0 };
-    stats.ms += Math.max(0, msPlayed);
-    stats.plays += 1;
-    showPlayStats.set(showKey, stats);
-
-    const avgMin = Math.max(1, Math.round(stats.ms / Math.max(1, stats.plays) / 60_000));
-    const existingShow = showsMap.get(showKey);
-    if (!existingShow) {
-      showsMap.set(showKey, {
-        id: sid,
-        uri: `spotify:show:${sid}`,
-        name: resolvedShow,
-        publisher: resolvedShow,
-        category: 'Podcast',
-        description: 'Imported from Streaming History.',
-        totalEpisodes: epUris.size,
-        lastReleaseDate: '',
-        followed: true,
-        avgEpisodeMin: avgMin,
-        spotifyUrl: 'https://open.spotify.com/',
-      });
-    } else {
-      existingShow.totalEpisodes = Math.max(existingShow.totalEpisodes, epUris.size);
-      existingShow.avgEpisodeMin = avgMin;
-    }
-
-    const spotifyEpId = uri.startsWith('spotify:episode:') ? uri.split(':').pop()! : null;
-    const eid = spotifyEpId ?? makeSlugId('ep', `${resolvedShow}_${resolvedEpisode}`);
-    const epKey = uri;
-    const existingEp = episodesMap.get(epKey);
-    if (!existingEp) {
-      episodesMap.set(epKey, {
-        id: eid,
-        uri,
-        name: resolvedEpisode,
-        showId: sid,
-        showName: resolvedShow,
-        publisher: existingShow?.publisher ?? resolvedShow,
-        description: '',
-        releaseDate: '',
-        durationMs: Math.max(msPlayed, 60_000),
-        resumePoint: { fullyPlayed: !skipped, resumePositionMs: msPlayed },
-        saved: true,
-        spotifyUrl: spotifyEpId
-          ? `https://open.spotify.com/episode/${spotifyEpId}`
-          : 'https://open.spotify.com/',
-      });
-    } else {
-      const accumulatedMs = existingEp.resumePoint.resumePositionMs + Math.max(0, msPlayed);
-      existingEp.resumePoint = {
-        fullyPlayed: existingEp.resumePoint.fullyPlayed || !skipped,
-        resumePositionMs: accumulatedMs,
-      };
-      existingEp.durationMs = Math.max(existingEp.durationMs, accumulatedMs);
-      existingEp.hasResumePoint = true;
-    }
-  };
 
   const registerTrackFromStream = (
     uri: string,
@@ -207,7 +157,10 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
     const baseName = entry.name.split('/').pop() ?? entry.name;
     const lower = baseName.toLowerCase();
     const parsed = parseJsonSafe(entry.text);
-    if (!parsed) continue;
+    if (!parsed) {
+      unreadableFiles.push(baseName);
+      continue;
+    }
     sourceFiles.push(baseName);
 
     // 1. Inferences.json
@@ -224,73 +177,87 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
     // 2. YourLibrary.json
     if (lower.includes('yourlibrary') && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const obj = stripPiiRecord(parsed as Record<string, unknown>, piiFieldsStripped);
-      if (Array.isArray(obj.tracks)) {
-        for (const rawT of obj.tracks as Record<string, unknown>[]) {
-          const clean = stripPiiRecord(rawT, piiFieldsStripped);
-          const artist = String(clean.artist ?? 'Unknown Artist');
-          const track = String(clean.track ?? 'Unknown Track');
-          const album = String(clean.album ?? 'Single');
-          const uri = String(clean.uri ?? `spotify:track:${makeSlugId('trk', `${artist}_${track}`)}`);
-          const added = clean.addedAt ?? clean.addedDate ?? clean.added_at;
-          const addedAt = typeof added === 'string' && Number.isFinite(Date.parse(added)) ? added : undefined;
-          savedTracks.set(uri, addedAt);
-          registerTrackFromStream(uri, track, artist, album, addedAt ?? '', 210_000);
-        }
+      for (const rawT of records(obj.tracks)) {
+        const clean = stripPiiRecord(rawT, piiFieldsStripped);
+        const artist = String(clean.artist ?? 'Unknown Artist');
+        const track = String(clean.track ?? 'Unknown Track');
+        const album = String(clean.album ?? 'Single');
+        const uri = String(clean.uri ?? `spotify:track:${makeSlugId('trk', `${artist}_${track}`)}`);
+        const added = clean.addedAt ?? clean.addedDate ?? clean.added_at;
+        const addedAt = typeof added === 'string' && Number.isFinite(Date.parse(added)) ? added : undefined;
+        savedTracks.set(uri, addedAt);
+        registerTrackFromStream(uri, track, artist, album, addedAt ?? '', 210_000);
       }
-      if (Array.isArray(obj.shows)) {
-        for (const rawS of obj.shows as Record<string, unknown>[]) {
-          const clean = stripPiiRecord(rawS, piiFieldsStripped);
-          const name = String(clean.name ?? 'Podcast');
-          const rawUri = typeof clean.uri === 'string' ? clean.uri : '';
-          const id = rawUri.startsWith('spotify:show:') ? rawUri.split(':').pop()! : makeSlugId('show', name);
-          const showKey = name.toLowerCase();
-          showsMap.set(showKey, {
-            id,
-            uri: rawUri || `spotify:show:${id}`,
-            name,
-            publisher: String(clean.publisher ?? 'Podcast'),
-            category: 'Podcast',
-            description: String(clean.description ?? ''),
-            totalEpisodes: 0,
-            lastReleaseDate: '',
-            followed: true,
-            avgEpisodeMin: 38,
-            spotifyUrl: rawUri.startsWith('spotify:show:')
-              ? `https://open.spotify.com/show/${id}`
-              : 'https://open.spotify.com/',
-          });
-        }
+      for (const rawS of records(obj.shows)) {
+        const clean = stripPiiRecord(rawS, piiFieldsStripped);
+        const name = String(clean.name ?? 'Podcast');
+        const rawUri = typeof clean.uri === 'string' ? clean.uri : '';
+        const id = rawUri.startsWith('spotify:show:') ? rawUri.split(':').pop()! : makeSlugId('show', name);
+        const showKey = name.toLowerCase();
+        showsMap.set(showKey, {
+          id,
+          uri: rawUri || `spotify:show:${id}`,
+          name,
+          publisher: String(clean.publisher ?? 'Podcast'),
+          category: 'Podcast',
+          description: String(clean.description ?? ''),
+          totalEpisodes: 0,
+          lastReleaseDate: '',
+          followed: true,
+          avgEpisodeMin: 0,
+          spotifyUrl: rawUri.startsWith('spotify:show:')
+            ? `https://open.spotify.com/show/${id}`
+            : 'https://open.spotify.com/',
+        });
       }
-      if (Array.isArray(obj.episodes)) {
-        for (const rawE of obj.episodes as Record<string, unknown>[]) {
-          const clean = stripPiiRecord(rawE, piiFieldsStripped);
-          const name = String(clean.name ?? 'Episode');
-          const showName = String(clean.show ?? 'Podcast');
-          const rawUri = typeof clean.uri === 'string' ? clean.uri : '';
-          const id = rawUri.startsWith('spotify:episode:')
-            ? rawUri.split(':').pop()!
-            : makeSlugId('ep', `${showName}_${name}`);
-          const uri = rawUri || `spotify:episode:${id}`;
-          const existingShow = showsMap.get(showName.toLowerCase());
-          const progress = episodesMap.get(uri);
-          episodesMap.set(uri, {
-            id,
-            uri,
-            name,
-            showId: existingShow?.id ?? makeSlugId('show', showName),
-            showName,
-            publisher: existingShow?.publisher ?? showName,
-            description: '',
-            releaseDate: String(clean.releaseDate ?? ''),
-            hasResumePoint: progress?.hasResumePoint ?? !!progress,
-            durationMs: progress?.durationMs ?? 2_100_000,
-            resumePoint: progress?.resumePoint ?? { fullyPlayed: false, resumePositionMs: 0 },
-            saved: true,
-            spotifyUrl: rawUri.startsWith('spotify:episode:')
-              ? `https://open.spotify.com/episode/${id}`
-              : 'https://open.spotify.com/',
-          });
-        }
+      for (const rawE of records(obj.episodes)) {
+        const clean = stripPiiRecord(rawE, piiFieldsStripped);
+        const name = String(clean.name ?? 'Episode');
+        const showName = String(clean.show ?? 'Podcast');
+        const rawUri = typeof clean.uri === 'string' ? clean.uri : '';
+        const id = rawUri.startsWith('spotify:episode:')
+          ? rawUri.split(':').pop()!
+          : makeSlugId('ep', `${showName}_${name}`);
+        const uri = rawUri || `spotify:episode:${id}`;
+        const existingShow = showsMap.get(showName.toLowerCase());
+        episodesMap.set(uri, {
+          id,
+          uri,
+          name,
+          showId: existingShow?.id ?? makeSlugId('show', showName),
+          showName,
+          publisher: existingShow?.publisher ?? showName,
+          description: '',
+          releaseDate: String(clean.releaseDate ?? ''),
+          hasResumePoint: false,
+          durationMs: 0, // Not in the file.
+          resumePoint: { fullyPlayed: false, resumePositionMs: 0 },
+          saved: true,
+          spotifyUrl: rawUri.startsWith('spotify:episode:')
+            ? `https://open.spotify.com/episode/${id}`
+            : 'https://open.spotify.com/',
+        });
+      }
+      // Spotify does not document these two lists. Accept only rows that name a real Spotify item.
+      for (const raw of records(obj.artists)) {
+        const { name, uri } = raw;
+        if (typeof name !== 'string' || typeof uri !== 'string' || !uri.startsWith('spotify:artist:')) continue;
+        const id = uri.split(':').pop()!;
+        artists.push({
+          id, uri, name, genres: inferGenresFromMetadata(name, ''), followed: true, obscurityHint: 50,
+          spotifyUrl: `https://open.spotify.com/artist/${id}`,
+        });
+      }
+      for (const raw of records(obj.albums)) {
+        const { artist, uri } = raw;
+        const name = raw.album ?? raw.name;
+        if (typeof name !== 'string' || typeof artist !== 'string' || typeof uri !== 'string' || !uri.startsWith('spotify:album:')) continue;
+        const id = uri.split(':').pop()!;
+        albums.push({
+          id, uri, name, artistId: makeSlugId('art', artist), artistName: artist, releaseYear: 0, totalTracks: 0,
+          saved: true, genres: inferGenresFromMetadata(artist, name),
+          spotifyUrl: `https://open.spotify.com/album/${id}`,
+        });
       }
       continue;
     }
@@ -339,6 +306,7 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
                 showId: makeSlugId('show', showName), showName, publisher: showName,
                 description: '', releaseDate: String(ep.releaseDate ?? ''),
                 durationMs: Number(ep.durationMs) || 0,
+                hasResumePoint: false,
                 resumePoint: { fullyPlayed: false, resumePositionMs: 0 },
                 saved: false, spotifyUrl: 'https://open.spotify.com/',
               },
@@ -366,7 +334,7 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
 
     // 4. Marquee.json (segment labels treated as artist hints/inferences)
     if (lower.includes('marquee') && Array.isArray(parsed)) {
-      for (const row of parsed as Record<string, unknown>[]) {
+      for (const row of records(parsed)) {
         const clean = stripPiiRecord(row, piiFieldsStripped);
         if (typeof clean.segment === 'string' && typeof clean.artistName === 'string') {
           inferences.push(`${clean.segment}: ${clean.artistName}`);
@@ -420,8 +388,9 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
           });
 
           const dedupeKey = `${ts}|${uri}|${msPlayed}`;
-          const isNewEvent = !dedupeMap.has(dedupeKey);
-          if (isNewEvent) {
+          if (dedupeMap.has(dedupeKey)) {
+            duplicatesRemoved++;
+          } else {
             dedupeMap.set(dedupeKey, {
               id: `imp_${dedupeMap.size + 1}`,
               ts,
@@ -444,8 +413,6 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
 
           if (!isPodcast && trackName && artistName) {
             registerTrackFromStream(uri, trackName, artistName, albumName ?? 'Album', ts, msPlayed);
-          } else if (isPodcast && isNewEvent && resolvedShowName && resolvedEpisodeName) {
-            registerPodcastFromStream(uri, resolvedEpisodeName, resolvedShowName, msPlayed, skipped);
           }
           continue;
         }
@@ -462,61 +429,81 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
           const episodeName = typeof clean.episodeName === 'string' ? clean.episodeName.trim() || undefined : undefined;
           const showName = typeof clean.podcastName === 'string' ? clean.podcastName.trim() || undefined : undefined;
           const isPodcast = Boolean(showName || episodeName || 'podcastName' in clean || 'episodeName' in clean);
-          const contentType: 'music' | 'podcast' = isPodcast ? 'podcast' : 'music';
 
           if (!isPodcast && !trackName) continue;
           if (isPodcast && !episodeName && !showName) continue;
 
-          const resolvedEpisodeName = isPodcast ? episodeName ?? showName ?? 'Unknown Episode' : undefined;
-          const resolvedShowName = isPodcast ? showName ?? 'Podcast' : undefined;
-
-          const uri = isPodcast
-            ? `spotify:episode:${makeSlugId('ep', `${resolvedShowName}_${resolvedEpisodeName}`)}`
-            : `spotify:track:${makeSlugId('trk', `${artistName}_${trackName}`)}`;
-
-          const skipped = msPlayed < (isPodcast ? 90_000 : 28_000);
-          const dedupeKey = `${iso}|${uri}|${msPlayed}`;
-          const isNewEvent = !dedupeMap.has(dedupeKey);
-          if (isNewEvent) {
-            dedupeMap.set(dedupeKey, {
-              id: `imp_${dedupeMap.size + 1}`,
-              ts: iso,
-              msPlayed,
-              contentType,
-              uri,
-              trackName: isPodcast ? undefined : trackName,
-              artistName: isPodcast ? undefined : artistName ?? 'Unknown Artist',
-              episodeName: resolvedEpisodeName,
-              showName: resolvedShowName,
-              platform: 'Other',
-              reasonStart: 'unknown',
-              reasonEnd: skipped ? 'endplay' : 'trackdone',
-              shuffle: false,
-              skipped,
-            });
-          }
-
-          if (!isPodcast && trackName && artistName) {
-            registerTrackFromStream(uri, trackName, artistName, 'Account Data', iso, msPlayed);
-          } else if (isPodcast && isNewEvent && resolvedShowName && resolvedEpisodeName) {
-            registerPodcastFromStream(uri, resolvedEpisodeName, resolvedShowName, msPlayed, skipped);
-          }
+          accountRows.push({
+            iso,
+            msPlayed,
+            title: (isPodcast ? episodeName ?? showName : trackName)!,
+            creator: isPodcast ? showName ?? 'Podcast' : artistName ?? 'Unknown Artist',
+            isPodcast,
+          });
         }
       }
     }
   }
 
+  // Account Data rows wait until every file is read, so the result does not depend on file order.
+  // The same play in Extended history is the better record: it has the Spotify ID and the exact second.
+  const detailedPlays = new Set<string>();
+  const uriByName = new Map<string, string>();
+  const nameUri = (isPodcast: boolean, creator: string | undefined, title: string | undefined, uri: string) => {
+    const name = nameKey(isPodcast, creator ?? '', title ?? '');
+    if (!uriByName.has(name)) uriByName.set(name, uri);
+    return name;
+  };
+  // Saved items come first: their name may also belong to another edition, and plays should count towards the saved one.
+  for (const uri of savedTracks.keys()) {
+    const track = trackCatalog.get(uri)!;
+    nameUri(false, track.artistNames[0], track.name, uri);
+  }
+  for (const ep of episodesMap.values()) nameUri(true, ep.showName, ep.name, ep.uri);
+  for (const ev of dedupeMap.values()) {
+    const name = ev.contentType === 'podcast'
+      ? nameUri(true, ev.showName, ev.episodeName, ev.uri)
+      : nameUri(false, ev.artistName, ev.trackName, ev.uri);
+    detailedPlays.add(playKey(name, ev.ts, ev.msPlayed));
+  }
+  for (const { uri, track, episode, isLocal } of playlists.flatMap(pl => pl.items)) {
+    if (isLocal) continue;
+    if (track) nameUri(false, track.artistNames[0], track.name, uri);
+    else if (episode) nameUri(true, episode.showName, episode.name, uri);
+  }
+
+  for (const { iso, msPlayed, title, creator, isPodcast } of accountRows) {
+    const name = nameKey(isPodcast, creator, title);
+    const knownUri = uriByName.get(name);
+    const uri = knownUri ?? (isPodcast
+      ? `spotify:episode:${makeSlugId('ep', `${creator}_${title}`)}`
+      : `spotify:track:${makeSlugId('trk', `${creator}_${title}`)}`);
+    const dedupeKey = `${iso}|${uri}|${msPlayed}`;
+    if (detailedPlays.has(playKey(name, iso, msPlayed)) || dedupeMap.has(dedupeKey)) {
+      duplicatesRemoved++;
+      continue;
+    }
+    const skipped = msPlayed < (isPodcast ? 90_000 : 28_000);
+    dedupeMap.set(dedupeKey, {
+      id: `imp_${dedupeMap.size + 1}`,
+      ts: iso,
+      msPlayed,
+      contentType: isPodcast ? 'podcast' : 'music',
+      uri,
+      ...(knownUri && { idFromName: true as const }),
+      ...(isPodcast ? { episodeName: title, showName: creator } : { trackName: title, artistName: creator }),
+      platform: 'Other',
+      reasonStart: 'unknown',
+      reasonEnd: skipped ? 'endplay' : 'trackdone',
+      shuffle: false,
+      skipped,
+    });
+    if (!isPodcast) registerTrackFromStream(uri, title, creator, 'Account Data', iso, msPlayed);
+  }
+
   const streams = Array.from(dedupeMap.values()).sort((a, b) => b.ts.localeCompare(a.ts));
   const musicEvents = streams.filter((s) => s.contentType === 'music').length;
   const podcastEvents = streams.filter((s) => s.contentType === 'podcast').length;
-
-  const artistsMap = new Map<string, { id: string; name: string; genres: string[] }>();
-  for (const t of trackCatalog.values()) {
-    const aid = t.artistIds[0] ?? 'art_unknown';
-    if (!artistsMap.has(aid)) {
-      artistsMap.set(aid, { id: aid, name: t.artistNames[0] ?? 'Unknown', genres: t.genres });
-    }
-  }
 
   const library: LibrarySnapshot = {
     catalogTracks: Array.from(trackCatalog.values()),
@@ -524,16 +511,8 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
     playlists,
     followedShows: Array.from(showsMap.values()),
     savedEpisodes: Array.from(episodesMap.values()),
-    followedArtists: Array.from(artistsMap.values()).map((a) => ({
-      id: a.id,
-      uri: `spotify:artist:${a.id}`,
-      name: a.name,
-      genres: a.genres,
-      followed: true,
-      obscurityHint: 50,
-      spotifyUrl: 'https://open.spotify.com/',
-    })),
-    savedAlbums: [],
+    followedArtists: artists,
+    savedAlbums: albums,
   };
 
   const summary: ImportSummary = {
@@ -541,7 +520,9 @@ export function parseSpotifyExportBuffers(files: RawFileInput[]): ParsedExportRe
     sourceFiles,
     totalEventsRaw,
     totalEventsKept: streams.length,
-    duplicatesRemoved: Math.max(0, totalEventsRaw - streams.length),
+    duplicatesRemoved,
+    unreadableFiles,
+    savedItemsVerified: true,
     musicEvents,
     podcastEvents,
     piiFieldsStripped,

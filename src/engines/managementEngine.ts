@@ -37,12 +37,35 @@ export function musicCoverage(streams: StreamEvent[]) {
   return { latest, months: Math.max(0, (latest - earliest) / (30.4 * 86_400_000)) };
 }
 
+const songKey = (artist?: string, title?: string) =>
+  artist && title ? `${artist.trim().toLowerCase()}|${title.trim().toLowerCase()}` : undefined;
+
+export function recentSongMatches(recent: LiveRecentPlay[]) {
+  const uris = new Set<string>();
+  const songs = new Set<string>();
+  for (const { track } of recent) {
+    if (!track) continue;
+    uris.add(track.uri);
+    const key = songKey(track.artistNames[0], track.name);
+    if (key) songs.add(key);
+  }
+  return (uri: string, track?: Track) => {
+    const key = songKey(track?.artistNames[0], track?.name);
+    return uris.has(uri) || (key !== undefined && songs.has(key));
+  };
+}
+
+/**
+ * `streams` decides coverage. `otherPlays` (for example plays that have no Spotify ID) and `recent`
+ * can protect a like but never make one look older.
+ */
 export function findStaleLikedTracks(
   likedTracks: Track[],
   streams: StreamEvent[],
   inactiveMonths = 12,
   addedOlderThanMonths = 6,
   recent: LiveRecentPlay[] = [],
+  otherPlays: StreamEvent[] = [],
 ): StaleTrackCandidate[] {
   const { latest: anchorMs, months } = musicCoverage(streams);
   if (months < inactiveMonths || !Number.isFinite(anchorMs)) return [];
@@ -58,10 +81,17 @@ export function findStaleLikedTracks(
     if (!existing || Date.parse(ev.ts) > Date.parse(existing)) lastPlayed.set(ev.uri, ev.ts);
   }
 
-  // Live plays can veto a removal, but must never extend archive coverage.
-  const recentlyPlayed = new Set(recent.map(play => play.track?.uri));
+  // Spotify can log a play under another ID for the same song, so a recent play of the name counts too.
+  const matchesRecent = recentSongMatches(recent);
+  const recentArchiveSongs = new Set<string | undefined>();
+  for (const ev of [...streams, ...otherPlays]) {
+    if (ev.contentType === 'music' && ev.msPlayed > 0 && Date.parse(ev.ts) >= inactiveCutoff) {
+      recentArchiveSongs.add(songKey(ev.artistName, ev.trackName));
+    }
+  }
+  recentArchiveSongs.delete(undefined);
   return likedTracks
-    .filter(track => !recentlyPlayed.has(track.uri))
+    .filter(track => !matchesRecent(track.uri, track) && !recentArchiveSongs.has(songKey(track.artistNames[0], track.name)))
     .map((track) => {
       const addedMs = track.addedAt ? new Date(track.addedAt).getTime() : anchorMs;
       const lp = lastPlayed.get(track.uri) ?? null;
@@ -99,7 +129,9 @@ export function normalizeFuzzyKey(title: string, artist: string): string {
     .toLowerCase()
     .replace(/\(([^)]*(remaster|deluxe|anniversary)[^)]*)\)/gi, '')
     .replace(/-\s*(?:\d{4}\s+)?(remaster|deluxe).*$/i, '')
-    .replace(/\s+feat(?:uring)?\.?\s+.*$/i, '')
+    // Drop only the credit: "Song feat. X - Remix" must not match "Song".
+    .replace(/\s*[([](?:feat(?:uring)?|ft)\b[^)\]]*[)\]]/gi, '')
+    .replace(/\s+(?:feat(?:uring)?|ft)\.?\s+.*?(?=\s+-\s|\s*[([]|$)/i, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
   const cleanArtist = artist
@@ -210,17 +242,17 @@ export function recommendPerfectFitMusic(
 
   const genreWeights = new Map<string, number>();
   const artistSet = new Set<string>();
-  let yearSum = 0;
+  const years: number[] = [];
   let sonicSum = [0, 0, 0, 0, 0];
 
   for (const t of seedTracks) {
     for (const g of t.genres) genreWeights.set(g, (genreWeights.get(g) ?? 0) + 1);
     for (const a of t.artistNames) artistSet.add(a);
-    yearSum += t.releaseYear;
+    if (t.releaseYear) years.push(t.releaseYear);
     const s = deriveTrackSonic({ genres: t.genres, releaseYear: t.releaseYear, durationMs: t.durationMs });
     sonicSum = sonicSum.map((v, idx) => v + s[idx]!);
   }
-  const avgYear = yearSum / seedTracks.length;
+  const avgYear = years.reduce((sum, year) => sum + year, 0) / years.length; // NaN when no year is known
   const avgSonic = sonicSum.map((v) => v / seedTracks.length);
 
   // Personal completion affinity per track
@@ -251,7 +283,7 @@ export function recommendPerfectFitMusic(
       }
 
       const yearDiff = Math.abs(track.releaseYear - avgYear);
-      if (yearDiff <= 6) {
+      if (track.releaseYear && yearDiff <= 6) {
         score += 12;
         reasons.push(`${track.releaseYear} era match`);
       }
@@ -304,12 +336,13 @@ export function recommendPerfectFitPodcasts(
         score += Math.round(compRate * 28);
         reasons.push(`${Math.round(compRate * 100)}% completion on ${ep.showName}`);
       }
+      const progressKnown = ep.hasResumePoint !== false && ep.durationMs > 0;
       const remMin = Math.round((ep.durationMs - ep.resumePoint.resumePositionMs) / 60_000);
-      if (remMin >= 18 && remMin <= 55) {
+      if (progressKnown && remMin >= 18 && remMin <= 55) {
         score += 18;
         reasons.push(`${remMin}m commute sweet spot`);
       }
-      if (ep.resumePoint.resumePositionMs > ep.durationMs * 0.25) {
+      if (progressKnown && ep.resumePoint.resumePositionMs > ep.durationMs * 0.25) {
         score += 12;
         reasons.push(`Already ${Math.round((ep.resumePoint.resumePositionMs / ep.durationMs) * 100)}% in`);
       }
@@ -514,22 +547,37 @@ export function findUnavailableItems(library: LibrarySnapshot): {
   return { likedUnavailable, playlistUnavailable };
 }
 
+/**
+ * Lists follows and saves with no play. `artistsChecked` and `albumsChecked` are false when the history
+ * covers less than a year, because a short history makes nearly everything look unplayed.
+ * Pass `now` for a live library: its history must also be recent.
+ */
 export function auditArtistsAndAlbums(
   library: LibrarySnapshot,
   streams: StreamEvent[],
+  now?: number,
 ): {
   unplayedArtists: Artist[];
   unplayedAlbums: Album[];
+  artistsChecked: boolean;
+  albumsChecked: boolean;
 } {
-  const playedArtists = new Set<string>();
-  const playedAlbums = new Set<string>();
-  for (const ev of streams) {
-    if (ev.artistName) playedArtists.add(ev.artistName.toLowerCase());
-    if (ev.albumName) playedAlbums.add(ev.albumName.toLowerCase());
-  }
+  const covers = (events: StreamEvent[]) => {
+    const { months, latest } = musicCoverage(events);
+    return months >= 12 && (now === undefined || now - latest <= 30 * 86_400_000);
+  };
+  const plays = streams.filter(ev => ev.contentType === 'music' && ev.msPlayed > 0);
+  // Account Data history has no album names.
+  const albumPlays = plays.filter(ev => ev.albumName);
+  const artistsChecked = covers(plays);
+  const albumsChecked = covers(albumPlays);
+  const playedArtists = new Set(plays.map(ev => ev.artistName?.toLowerCase()));
+  const playedAlbums = new Set(albumPlays.map(ev => ev.albumName!.toLowerCase()));
   return {
-    unplayedArtists: library.followedArtists.filter((a) => !playedArtists.has(a.name.toLowerCase())),
-    unplayedAlbums: library.savedAlbums.filter((a) => !playedAlbums.has(a.name.toLowerCase())),
+    artistsChecked,
+    albumsChecked,
+    unplayedArtists: artistsChecked ? library.followedArtists.filter(a => !playedArtists.has(a.name.toLowerCase())) : [],
+    unplayedAlbums: albumsChecked ? library.savedAlbums.filter(a => !playedAlbums.has(a.name.toLowerCase())) : [],
   };
 }
 
@@ -648,6 +696,8 @@ export function groupBacklogByShow(episodes: Episode[], shows: Show[]): {
   publisher: string;
   episodes: Episode[];
   remainingMinutes: number;
+  /** Some episodes have no known length or progress, so `remainingMinutes` is not the real figure. */
+  estimated: boolean;
 }[] {
   const showLookup = new Map(shows.map((s) => [s.id, s]));
   const groups = new Map<string, Episode[]>();
@@ -665,6 +715,7 @@ export function groupBacklogByShow(episodes: Episode[], shows: Show[]): {
         publisher: show?.publisher ?? eps[0]?.publisher ?? '',
         episodes: eps,
         remainingMinutes: Math.round(remMs / 60_000),
+        estimated: eps.some(e => e.hasResumePoint === false || !e.durationMs),
       };
     })
     .sort((a, b) => b.remainingMinutes - a.remainingMinutes);

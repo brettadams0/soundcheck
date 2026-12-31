@@ -508,7 +508,7 @@ export const GuidedWizardModal: React.FC = () => {
                     Include possible editions by title and artist ({matches.filter(m => m.layer === 'fuzzy').length})
                   </label>
                   <div className="callout">
-                    {loadingPlaylist ? 'Loading playlist…' : unsafeOrder ? 'Spotify cannot restore local or unavailable tracks. Choose another playlist.' : blockedPlaylist ? 'Could not load this playlist. Refresh your library or choose another.' : `${dupeMatches.length} duplicate entries found.`}
+                    {loadingPlaylist ? 'Loading playlist…' : unsafeOrder ? 'Spotify cannot restore every item in this playlist. Choose another playlist.' : blockedPlaylist ? 'Could not load this playlist. Refresh your library or choose another.' : `${dupeMatches.length} duplicate entries found.`}
                   </div>
                 </div>
               )}

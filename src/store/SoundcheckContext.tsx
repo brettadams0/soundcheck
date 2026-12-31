@@ -49,8 +49,21 @@ export interface ToastMessage {
 
 interface PendingMutation {
   source: ISpotifyBackend;
+  library: LibrarySnapshot;
   plan: DryRunPlan;
   execute: (backend: ISpotifyBackend) => Promise<void>;
+}
+
+function describeInterruptedEdit(change: LiveUndo, target: string, verified = true) {
+  const playlists = change.orders.map(order => {
+    const name = `"${order.name || target}"`;
+    if (order.maybe || !verified) return `${name}: the item count is uncertain.`;
+    const count = order.after.length;
+    return `${name} now contains ${count} ${count === 1 ? 'item' : 'items'}.`;
+  });
+  if (change.unconfirmedRemovedUris?.length) playlists.push('Spotify did not confirm the last library batch.');
+  playlists.push('Undo restores the prior state.');
+  return playlists.join(' ');
 }
 
 interface SoundcheckContextValue {
@@ -332,17 +345,17 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       let mismatch = false;
       const expected = new Map(change.orders
         .filter(order => !undo || !change.created.includes(order.id))
-        .map(order => [order.id, undo ? order.before : order.after]));
+        .map(order => [order.id, undo ? [order.before] : order.maybe ? [order.after, order.maybe] : [order.after]]));
       if (undo && playlists.some(pl => change.created.includes(pl.id))) mismatch = true;
       for (const pl of playlists) {
-        const order = expected.get(pl.id);
-        if (order || (pl.itemsPending && !pl.readOnly && previous.get(pl.id)?.itemsPending === false)) {
+        const orders = expected.get(pl.id);
+        if (orders || (pl.itemsPending && !pl.readOnly && previous.get(pl.id)?.itemsPending === false)) {
           pl.items = await backend.getPlaylistItems(pl.id);
           pl.itemsPending = false;
         }
-        if (order) {
+        if (orders) {
           expected.delete(pl.id);
-          if (order.length !== pl.items.length || pl.items.some((item, i) => item.uri !== order[i])) mismatch = true;
+          if (!orders.some(order => order.length === pl.items.length && pl.items.every((item, i) => item.uri === order[i]))) mismatch = true;
         }
       }
       if (backend === backendRef.current) {
@@ -940,9 +953,9 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   // Universal Dry-Run Diff -> Snapshot -> Execute -> Undo pipeline
   const requestMutation = useCallback(
     (plan: DryRunPlan, execute: (backend: ISpotifyBackend) => Promise<void>) => {
-      setPendingMutation({ plan, execute, source: backendRef.current });
+      setPendingMutation({ plan, execute, source: backendRef.current, library });
     },
-    [],
+    [library],
   );
 
   const cancelMutation = useCallback(() => {
@@ -952,7 +965,7 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const confirmMutation = useCallback(async () => {
     if (!pendingMutation || isMutating) return;
     const backend = backendRef.current;
-    if (pendingMutation.source !== backend || isSyncingLive) {
+    if (pendingMutation.source !== backend || pendingMutation.library !== library || isSyncingLive) {
       setPendingMutation(null);
       pushToast('Library changed or still loading. Preview again after sync.');
       return;
@@ -991,11 +1004,9 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         scope,
         liveUndo,
         title: (failure ? 'Partial edit · ' : '') + pendingMutation.plan.title,
-        summary: pendingMutation.plan.summary,
+        summary: failure && liveUndo ? describeInterruptedEdit(liveUndo, pendingMutation.plan.targetName) : pendingMutation.plan.summary,
         actionType: pendingMutation.plan.actionType,
-        itemsAffected: failure && liveUndo
-          ? liveUndo.removedUris.length + liveUndo.created.length + liveUndo.orders.length
-          : pendingMutation.plan.diffs.length,
+        itemsAffected: pendingMutation.plan.diffs.length,
         beforeSnapshot,
         undone: false,
       };
@@ -1008,18 +1019,31 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       try {
         await syncFromBackend(backend, liveUndo);
       } catch {
-        pushToast('Edit recorded but refresh or verification failed. Check Spotify and refresh before editing again.');
+        pushToast((failure && liveUndo
+          ? 'Partial edit. ' + describeInterruptedEdit(liveUndo, pendingMutation.plan.targetName, false) + ' ' + failure + ' '
+          : '')
+          + 'Edit recorded but refresh or verification failed. Check Spotify and refresh before editing again.', record.id);
         return;
       }
-      pushToast(failure ? 'Partial edit. Undo the completed changes. ' + failure : record.title + ' applied.', record.id);
+      pushToast(failure ? 'Partial edit. ' + record.summary + ' ' + failure : record.title + ' applied.', record.id);
     } catch (err) {
       setPendingMutation(null);
+      // A local edit that stopped half way leaves no record to undo, so put the library back now.
+      if (backend.mode !== 'live') await backend.restoreSnapshot({ ...beforeSnapshot, catalogTracks: library.catalogTracks });
       pushToast(err instanceof Error ? err.message : 'Edit failed. Refresh the library before retrying.');
     } finally {
       if (backend instanceof LiveSpotifyBackend) backend.endChanges();
       setIsMutating(false);
     }
-  }, [isMutating, isSyncingLive, pendingMutation, pushToast, scope, syncFromBackend]);
+  }, [isMutating, isSyncingLive, library, pendingMutation, pushToast, scope, syncFromBackend]);
+
+  // Leaving during a write would lose the record needed to undo it.
+  useEffect(() => {
+    if (!isMutating) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isMutating]);
 
   const undoAction = useCallback(
     async (actionId: string) => {
@@ -1051,12 +1075,14 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           pushToast('Undo recorded but refresh or verification failed. Check Spotify before editing again.');
         }
       } catch (err) {
+        // Remember how far a live undo got, so it can be tried again after a reload.
+        if (backend.mode === 'live') void soundcheckDb.saveActionHistory(allActions);
         pushToast(err instanceof Error ? err.message : 'Restore failed. Refresh and try again.');
       } finally {
         setIsMutating(false);
       }
     },
-    [actionHistory, isMutating, isSyncingLive, library.catalogTracks, pushToast, syncFromBackend],
+    [actionHistory, allActions, isMutating, isSyncingLive, library.catalogTracks, pushToast, syncFromBackend],
   );
 
   const useLiveTopRankings = dataMode === 'live' && liveAnalyticsScope === 'live_api';

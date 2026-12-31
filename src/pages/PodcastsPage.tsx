@@ -56,6 +56,7 @@ export const PodcastsPage: React.FC = () => {
 
   const [commuteMinutes, setCommuteMinutes] = useState(45);
   const [commuteMode, setCommuteMode] = useState<'podcast' | 'mixed' | 'music'>('mixed');
+  const listeningHistory = tab === 'sweeper' ? analytics.topEpisodes : tab === 'shows' ? analytics.topShows : [];
 
   const showById = useMemo(
     () => new Map(library.followedShows.map((s) => [s.id, s])),
@@ -196,7 +197,7 @@ export const PodcastsPage: React.FC = () => {
       </header>
 
       {dataMode === 'export' && (
-        <p className="callout">This local list includes episodes and shows from your listening history. Completion is estimated. Sign in to review your saved Spotify episodes.</p>
+        <p className="callout">Listening history shows what you played. Your library export lists saved episodes and followed shows.</p>
       )}
 
       {isLiveApiOnly && (
@@ -248,7 +249,7 @@ export const PodcastsPage: React.FC = () => {
           </span>
         </div>
         <div className="kpi-tile">
-          <span className="section-label">{dataMode === 'export' ? 'Imported episodes' : 'Saved episodes'}</span>
+          <span className="section-label">Saved episodes</span>
           <span className="kpi-value">{formatNumber(library.savedEpisodes.length)}</span>
           <span className="kpi-meta">
             {buckets.finished.length} finished · {buckets.inProgress.length} in progress
@@ -275,12 +276,28 @@ export const PodcastsPage: React.FC = () => {
       <h2 className="sr-only">Podcast progress and backlog</h2>
       <PodcastCharts podcast={analytics.podcastAnalytics} liveApiNote={livePodcastNote} />
 
+      {dataMode === 'export' && listeningHistory.length > 0 && (
+        <section className="card stack-md" aria-labelledby="podcast-listening-heading">
+          <h2 id="podcast-listening-heading" className="card-title">{tab === 'sweeper' ? 'Episodes played' : 'Shows played'}</h2>
+          <div className="data-list">
+            {listeningHistory.slice(0, 10).map(item => (
+              <div key={item.id} className="data-row">
+                <button type="button" className="entity-link" onClick={() => openEntity({ type: item.entityType, id: item.id })}>
+                  {item.name}
+                </button>
+                <span className="text-xs muted">{formatMinutesHuman(item.minutes)}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {tab === 'sweeper' && (
         <section className="card stack-md">
           <div className="row-between" style={{ flexWrap: 'wrap' }}>
             <div>
               <h2 className="card-title">Batch Episode Sweeper</h2>
-              <p className="card-subtitle">{dataMode === 'export' ? 'Imported episodes include past plays. Completion and remaining time are estimates.' : 'Finished uses the completion flag. Review entries under 10% or over 90% separately.'} Age refers to release date. Unknown progress is excluded from automatic sweeps.</p>
+              <p className="card-subtitle">Finished uses the completion flag. Review entries under 10% or over 90% separately. Age refers to release date. Unknown progress is excluded from automatic sweeps.</p>
             </div>
 
             <div className="row-wrap">

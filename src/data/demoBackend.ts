@@ -191,7 +191,17 @@ export class DemoLocalBackend implements ISpotifyBackend {
     const pl = this.state.playlists.find((p) => p.id === playlistId);
     if (!pl) throw new Error('Playlist not found');
     if (pl.readOnly) throw new Error('This playlist is read-only.');
-    pl.items = uris.map((u) => this.buildItemFromUri(u));
+    // Keep the row of each song that stays, so a new order does not reset its added date.
+    const kept = new Map<string, PlaylistItem[]>();
+    for (const item of pl.items) {
+      const copies = kept.get(item.uri);
+      if (copies) copies.push(item);
+      else kept.set(item.uri, [item]);
+    }
+    for (const copies of kept.values()) copies.reverse();
+    pl.items = uris.map((uri) => {
+      return kept.get(uri)?.pop() ?? this.buildItemFromUri(uri);
+    });
     pl.snapshotId = `snap_${++this.uidCounter}`;
   }
 

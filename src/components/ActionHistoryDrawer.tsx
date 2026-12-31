@@ -4,6 +4,25 @@ import { useSoundcheck } from '../store/SoundcheckContext';
 import { formatShortDate } from '../utils/format';
 import { useEscapeKey } from '../utils/useEscapeKey';
 import { useDialogFocus } from '../utils/useDialogFocus';
+import type { LiveUndo } from '../types/domain';
+
+function liveChangeCounts(change: LiveUndo) {
+  const unconfirmed = new Set(change.unconfirmedRemovedUris);
+  const removed = [...new Set(change.removedUris)].filter(uri => !unconfirmed.has(uri));
+  const songs = removed.filter(uri => uri.startsWith('spotify:track:')).length;
+  const other = removed.length - songs;
+  const created = new Set(change.created);
+  const edited = change.orders.filter(order => !created.has(order.id)).length;
+  const count = (total: number, item: string, verb: string) =>
+    total > 0 ? `${total} ${item}${total === 1 ? '' : 's'} ${verb}` : '';
+  return [
+    count(songs, 'song', 'removed'),
+    count(other, 'other library item', 'removed'),
+    count(unconfirmed.size, 'library change', 'unconfirmed'),
+    count(edited, 'playlist', 'edited'),
+    count(created.size, 'playlist', 'created'),
+  ].filter(Boolean).join(' · ');
+}
 
 export const ActionHistoryDrawer: React.FC = () => {
   const { historyOpen, setHistoryOpen, actionHistory, undoAction, pendingMutation, activeWizardId } = useSoundcheck();
@@ -57,7 +76,7 @@ export const ActionHistoryDrawer: React.FC = () => {
                 <div className="row-between">
                   <strong className="text-sm">{action.title}</strong>
                   <span className={`badge ${action.undone ? '' : 'badge-ok'}`}>
-                    {action.undone ? 'Restored' : `${action.itemsAffected} changes`}
+                    {action.undone ? 'Restored' : (action.liveUndo && liveChangeCounts(action.liveUndo)) || `${action.itemsAffected} changes`}
                   </span>
                 </div>
                 <p className="text-xs muted">{action.summary}</p>
