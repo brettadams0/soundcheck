@@ -354,6 +354,7 @@ test('re-reads the saved order, persists undo across reloads and never writes ou
   await checkAndUndo(['Zulu', 'Alpha', 'Echo']);
   // Spotify applies this edit, but the browser never hears back.
   loseReply = true;
+  await id('wb-tab-cleanup').click();
   await id('dedupe-remove-btn').click();
   await id('dry-run-confirm').click();
   await expect(page.locator('.toast-stack')).toContainText('Partial edit');

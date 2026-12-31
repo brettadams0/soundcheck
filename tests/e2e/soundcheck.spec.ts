@@ -22,6 +22,7 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
       const musicEvents = streams.filter(e => e.contentType === 'music').length;
       store.put({ streams, library, inferences, importSummary: {
         importedAt: new Date().toISOString(), totalEventsKept: streams.length, piiFieldsStripped: {},
+        savedItemsVerified: true,
         musicEvents, podcastEvents: streams.length - musicEvents, duplicatesRemoved: 0,
         dateMin: streams.at(-1)!.ts, dateMax: streams[0]!.ts, sourceFiles: [],
       } }, 'export_vault');
@@ -796,12 +797,16 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
     await expect(kpiStrip).toContainText('1h 30m');
     await expect(kpiStrip).toContainText('3 plays logged');
     await expect(kpiStrip).toContainText('99% Invisible');
-    await expect(page.getByText('Modular Record Stores of Tokyo').first()).toBeVisible();
-    await expect(page.getByText('EP 140: The Vault').first()).toBeVisible();
+    const played = page.getByRole('region', { name: 'Episodes played' });
+    await expect(played.getByText('Modular Record Stores of Tokyo')).toBeVisible();
+    await expect(played.getByText('EP 140: The Vault')).toBeVisible();
+    await expect(page.getByText('No saved episodes match this filter.')).toBeVisible();
 
     await page.getByTestId('pod-tab-shows').click();
-    await expect(page.getByText('99% Invisible').first()).toBeVisible();
-    await expect(page.getByText('Darknet Diaries').first()).toBeVisible();
+    const heard = page.getByRole('region', { name: 'Shows played', exact: true });
+    await expect(heard.getByText('99% Invisible')).toBeVisible();
+    await expect(heard.getByText('Darknet Diaries')).toBeVisible();
+    await expect(page.getByText('No followed podcast shows in this library.')).toBeVisible();
 
     // Analytics page shows both podcast shows and episodes
     await page.goto('#/analytics');
