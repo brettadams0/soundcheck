@@ -750,7 +750,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       items.some((item, index) => item.uri !== source.items[index]?.uri))) {
       throw new Error('Playlist changed. Refresh and preview the copy again.');
     }
-    if (items.some(i => i.isLocal || i.track?.isAvailable === false)) throw new Error('Spotify cannot copy local or unavailable files.');
+    if (items.some(i => i.isLocal || i.track?.isAvailable === false)) throw new Error('Spotify cannot copy every item in this playlist.');
     const created = await this.createPlaylist({
       name: newName,
       description: 'Cloned in Soundcheck',

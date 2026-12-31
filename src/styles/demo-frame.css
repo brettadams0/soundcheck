@@ -1,0 +1,48 @@
+/*! ba-demo-frame 1.0 | standalone bar CSS (ba-spine compatible) */
+:root{
+  --ba-bar-h:2.75rem;--ba-bar-bg:#fff;--ba-bar-fg:#14181f;--ba-bar-rule:#dfe2e7;--ba-bar-focus:#1d4ed8;
+  --ba-bar-sans:"IBM Plex Sans","IBM Plex Sans Fallback",system-ui,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{
+  --ba-bar-bg:#0b0c0e;--ba-bar-fg:#edeff2;--ba-bar-rule:#2a2d33;--ba-bar-focus:#9db8ff;
+}}
+.ba-skip{
+  position:absolute;left:.5rem;top:-4rem;z-index:30;padding:.75rem;
+  background:var(--ba-bar-fg);color:var(--ba-bar-bg);
+  font:500 1rem/1.2 var(--ba-bar-sans);text-decoration:none;
+}
+.ba-skip:focus{top:0}
+.ba-skip:focus-visible{outline:3px solid var(--ba-bar-focus);outline-offset:2px}
+.ba-bar{
+  box-sizing:border-box;display:flex;align-items:center;gap:1rem;height:var(--ba-bar-h);
+  padding-inline:max(1rem,env(safe-area-inset-left)) max(1rem,env(safe-area-inset-right));
+  background:var(--ba-bar-bg);color:var(--ba-bar-fg);box-shadow:inset 0 -1px var(--ba-bar-rule);
+  font:500 .875rem/1.2 var(--ba-bar-sans);
+}
+.ba-bar a,.ba-bar summary{
+  display:inline-flex;align-items:center;min-height:2.75rem;min-width:2.75rem;
+  color:inherit;text-decoration:none;white-space:nowrap;cursor:pointer;
+}
+.ba-bar a:hover,.ba-bar summary:hover{text-decoration:underline;text-underline-offset:.25em}
+.ba-bar :focus-visible{outline:3px solid var(--ba-bar-focus);outline-offset:-3px;border-radius:4px}
+.ba-home{flex:none;gap:.5rem;padding-inline:.375rem;margin-inline:-.375rem}
+.ba-here{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
+.ba-links{display:flex;gap:1rem;margin-left:auto}
+.ba-more{display:none;margin-left:auto;position:relative}
+.ba-more>div{
+  position:absolute;right:0;top:100%;z-index:20;display:grid;min-width:11rem;
+  padding:.5rem 1rem;background:var(--ba-bar-bg);border:1px solid var(--ba-bar-fg);
+}
+@media (max-width:639.98px){.ba-links{display:none}.ba-more{display:block}}
+@media print,(display-mode:standalone){.ba-bar{display:none}}
+
+/* Use the selected app theme and let the menu overlap the sticky app header. */
+:root[data-theme] {
+  --ba-bar-bg: var(--bg-surface);
+  --ba-bar-fg: var(--ink-primary);
+  --ba-bar-rule: var(--border-subtle);
+  --ba-bar-focus: #1d4ed8;
+}
+:root[data-theme="tape"] { --ba-bar-focus: #9db8ff }
+.ba-bar { position: relative; z-index: 61; flex: none }
+.ba-skip { z-index: 62 }

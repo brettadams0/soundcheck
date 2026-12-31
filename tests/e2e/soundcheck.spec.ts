@@ -46,7 +46,7 @@ test.describe('Soundcheck Opaque-Box E2E Suite', () => {
 
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Soundcheck');
     await expect(page.getByTestId('data-mode-pill')).toContainText('Local export');
-    await expect(page.locator('a[href="https://brettadams.ca/"]').first()).toBeAttached();
+    await expect(page.getByRole('link', { name: 'Brett Adams' })).toHaveAttribute('href', 'https://brettadams.ca/#projects');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'paper');
 
     // Toggle to Studio Tape dark theme and Power Mode, verify persistence across reload

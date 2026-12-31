@@ -177,13 +177,9 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return 'guided';
     }
   });
-  const [theme, setThemeState] = useState<ThemeMode>(() => {
-    try {
-      return localStorage.getItem('soundcheck_theme') === 'tape' ? 'tape' : 'paper';
-    } catch {
-      return 'paper';
-    }
-  });
+  const [theme, setThemeState] = useState<ThemeMode>(() =>
+    document.documentElement.dataset.theme === 'tape' ? 'tape' : 'paper',
+  );
   const [dateRange, setDateRange] = useState<DateRangeKey>('all');
   const [contentFilter, setContentFilter] = useState<ContentFilter>('all');
 
@@ -236,14 +232,16 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     document.documentElement.setAttribute('data-theme', theme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) metaTheme.setAttribute('content', theme === 'tape' ? '#141413' : '#FAF8F4');
+  }, [theme]);
+
+  const setTheme = useCallback((t: ThemeMode) => {
+    setThemeState(t);
     try {
-      localStorage.setItem('soundcheck_theme', theme);
+      localStorage.setItem('soundcheck_theme', t);
     } catch {
       // ignore
     }
-  }, [theme]);
-
-  const setTheme = useCallback((t: ThemeMode) => setThemeState(t), []);
+  }, []);
 
   const setUxMode = useCallback((m: UxMode) => {
     setUxModeState(m);

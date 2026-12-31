@@ -6,6 +6,7 @@ import './styles/components.css';
 import './styles/visualizations.css';
 import './styles/studio.css';
 import './styles/welcome.css';
+import './styles/demo-frame.css';
 import { App } from './App';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

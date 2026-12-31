@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  ArrowLeft,
   BarChart3,
   Database,
   Headphones,
@@ -28,6 +27,13 @@ const NAV_ITEMS: { path: RoutePath; label: string; short: string; icon: React.FC
   { path: '/share', label: 'Share', short: 'Share', icon: Share2 },
   { path: '/data', label: 'Data', short: 'Data', icon: Database },
 ];
+
+const PORTFOLIO_LINKS = [
+  { href: 'https://github.com/brettadams0/soundcheck', label: 'Source' },
+  { href: 'https://brettadams.ca/assets/resume/Resume_BrettAdams.pdf', label: 'Résumé' },
+];
+
+const portfolioLinks = PORTFOLIO_LINKS.map(({ href, label }) => <a key={href} href={href}>{label}</a>);
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -70,26 +76,32 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   return (
     <div data-mode={uxMode} className="app-shell" data-empty={empty}>
-      <a href="#main-content" className="skip-link" onClick={event => {
+      <a href="#main-content" className="ba-skip" onClick={event => {
         event.preventDefault();
         document.getElementById('main-content')?.focus();
       }}>
         Skip to main content
       </a>
+      <nav className="ba-bar" aria-label="Brett Adams">
+        <a className="ba-home" href="https://brettadams.ca/#projects">
+          <span aria-hidden="true">←</span> Brett Adams
+        </a>
+        <span className="ba-here">Soundcheck</span>
+        <div className="ba-links">{portfolioLinks}</div>
+        <details className="ba-more" onKeyDown={event => {
+          if (event.key !== 'Escape' || !event.currentTarget.open) return;
+          event.stopPropagation();
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector('summary')?.focus();
+        }}>
+          <summary>Links</summary>
+          <div>{portfolioLinks}</div>
+        </details>
+      </nav>
 
       <header className="top-header">
         <div className="top-header-inner">
           <div className="brand-group">
-            <a
-              href="https://brettadams.ca/"
-              className="site-back-link"
-              title="Back to brettadams.ca"
-              data-testid="back-to-site-link"
-            >
-              <ArrowLeft size={12} />
-              brettadams.ca
-            </a>
-
             <a
               href="#/"
               className="brand-lockup"
