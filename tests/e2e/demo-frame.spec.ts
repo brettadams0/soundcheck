@@ -42,10 +42,17 @@ test('keeps portfolio navigation accessible from 320 to 1440 pixels', async ({ p
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByTestId('try-library').click();
-  await expect(page.getByTestId('data-mode-pill')).toBeVisible();
-  await page.evaluate(() => window.scrollTo({ top: 300, behavior: 'instant' }));
-  await expect.poll(async () => (await page.locator('.top-header').boundingBox())?.y).toBe(0);
-  expect((await bar.boundingBox())!.y).toBeLessThan(-44);
+  const modePill = page.getByTestId('data-mode-pill');
+  await expect(modePill).toBeVisible();
+  for (const { width, headerTop } of [{ width: 390, headerTop: -54 }, { width: 1024, headerTop: 0 }]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => window.scrollTo({ top: 300, behavior: 'instant' }));
+    await expect.poll(async () => (await page.locator('.top-header').boundingBox())?.y).toBe(headerTop);
+    const controls = (await modePill.boundingBox())!;
+    expect(controls.y).toBeGreaterThanOrEqual(0);
+    const barBounds = (await bar.boundingBox())!;
+    expect(barBounds.y + barBounds.height).toBeLessThanOrEqual(0);
+  }
 });
 
 for (const [colorScheme, theme] of [['light', 'paper'], ['dark', 'tape']] as const) {

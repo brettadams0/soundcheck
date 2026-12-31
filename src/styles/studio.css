@@ -179,7 +179,7 @@ h2[id], #story, details, [data-testid=purge-vault-btn] { scroll-margin-top: 110p
   .mobile-nav-link { font-size: .75rem; min-height: 48px }
 }
 @media (max-width: 640px) {
-  .top-header { height: auto }
+  .top-header { height: auto; top: -54px }
   .top-header-inner {
     display: grid;
     grid-template-columns: 1fr auto auto auto;
