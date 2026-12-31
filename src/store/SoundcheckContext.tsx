@@ -54,6 +54,18 @@ interface PendingMutation {
   execute: (backend: ISpotifyBackend) => Promise<void>;
 }
 
+function describeInterruptedEdit(change: LiveUndo, target: string, verified = true) {
+  const playlists = change.orders.map(order => {
+    const name = `"${order.name || target}"`;
+    if (order.maybe || !verified) return `${name}: the item count is uncertain.`;
+    const count = order.after.length;
+    return `${name} now contains ${count} ${count === 1 ? 'item' : 'items'}.`;
+  });
+  if (change.unconfirmedRemovedUris?.length) playlists.push('Spotify did not confirm the last library batch.');
+  playlists.push('Undo restores the prior state.');
+  return playlists.join(' ');
+}
+
 interface SoundcheckContextValue {
   route: RoutePath;
   navigate: (to: RoutePath) => void;
@@ -992,11 +1004,9 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         scope,
         liveUndo,
         title: (failure ? 'Partial edit · ' : '') + pendingMutation.plan.title,
-        summary: pendingMutation.plan.summary,
+        summary: failure && liveUndo ? describeInterruptedEdit(liveUndo, pendingMutation.plan.targetName) : pendingMutation.plan.summary,
         actionType: pendingMutation.plan.actionType,
-        itemsAffected: failure && liveUndo
-          ? liveUndo.removedUris.length + liveUndo.created.length + liveUndo.orders.length
-          : pendingMutation.plan.diffs.length,
+        itemsAffected: pendingMutation.plan.diffs.length,
         beforeSnapshot,
         undone: false,
       };
@@ -1009,11 +1019,13 @@ export const SoundcheckProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       try {
         await syncFromBackend(backend, liveUndo);
       } catch {
-        pushToast((failure ? 'Partial edit: ' + failure + ' ' : '')
+        pushToast((failure && liveUndo
+          ? 'Partial edit. ' + describeInterruptedEdit(liveUndo, pendingMutation.plan.targetName, false) + ' ' + failure + ' '
+          : '')
           + 'Edit recorded but refresh or verification failed. Check Spotify and refresh before editing again.', record.id);
         return;
       }
-      pushToast(failure ? 'Partial edit. Undo the completed changes. ' + failure : record.title + ' applied.', record.id);
+      pushToast(failure ? 'Partial edit. ' + record.summary + ' ' + failure : record.title + ' applied.', record.id);
     } catch (err) {
       setPendingMutation(null);
       // A local edit that stopped half way leaves no record to undo, so put the library back now.

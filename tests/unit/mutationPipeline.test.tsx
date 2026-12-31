@@ -1,6 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DryRunModal } from '../../src/components/DryRunModal';
+import { ActionHistoryDrawer } from '../../src/components/ActionHistoryDrawer';
+import * as auth from '../../src/data/auth';
+import { soundcheckDb } from '../../src/data/db';
 import { DemoLocalBackend } from '../../src/data/demoBackend';
 import { SoundcheckProvider, useSoundcheck } from '../../src/store/SoundcheckContext';
 import type { DryRunPlan, LibrarySnapshot } from '../../src/types/domain';
@@ -16,17 +19,21 @@ const plan = (count: number, prefix: string): DryRunPlan => ({
   diffs: Array.from({ length: count }, (_, i) => ({ id: `${prefix}${i}`, op: 'remove' as const, label: `${prefix} ${i}`, detail: '' })),
 });
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+});
+
+async function openPractice() {
   render(<SoundcheckProvider><Probe /><DryRunModal /></SoundcheckProvider>);
   await waitFor(() => expect(app.restoring).toBe(false));
   await act(async () => { await app.switchDataMode('sample'); });
   await waitFor(() => expect(app.library.likedTracks.length).toBeGreaterThan(1));
-});
+}
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('preview, edit and undo', () => {
+  beforeEach(openPractice);
   it('starts every preview on its first page', () => {
     act(() => app.requestMutation(plan(90, 'Long'), async () => {}));
     fireEvent.click(screen.getByText('Next'));
@@ -65,6 +72,48 @@ describe('preview, edit and undo', () => {
     await act(async () => { await app.undoAction(app.actionHistory[0]!.id); });
     expect(app.library.likedTracks.map(t => t.uri)).toEqual(before);
   });
+});
+
+it.each([
+  { lostReply: false, message: /"Big playlist" now contains 100 items.*Undo restores/i },
+  { lostReply: true, message: /"Big playlist".*item count is uncertain.*Undo restores/i },
+])('explains a stopped playlist rewrite (lost reply: $lostReply)', async ({ lostReply, message }) => {
+  vi.spyOn(soundcheckDb, 'loadActionHistory').mockResolvedValue([]);
+  vi.spyOn(auth, 'handleOAuthCallbackIfPresent').mockResolvedValue({
+    status: 'connected', accessToken: 'fixture', clientId: 'fixture', expiresAt: Date.now() + 3_600_000,
+  });
+  const original = Array.from({ length: 400 }, (_, i) => `spotify:track:${i}`);
+  let items = original;
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const path = new URL(input).pathname;
+    if (path.endsWith('/me')) return Response.json({ id: 'owner' });
+    if (path.endsWith('/me/playlists')) return Response.json({
+      items: [{ id: 'own', name: 'Big playlist', owner: { id: 'owner' }, items: { total: items.length } }],
+    });
+    if (!path.endsWith('/playlists/own/items')) return Response.json({ items: [] });
+    if (init?.method === 'PUT') {
+      items = JSON.parse(String(init.body)).uris as string[];
+      return Response.json({});
+    }
+    if (init?.method === 'POST') {
+      if (!lostReply) return new Response('', { status: 403 });
+      items = [...items, ...(JSON.parse(String(init.body)).uris as string[])];
+      throw new TypeError('Network error');
+    }
+    return Response.json({ total: items.length, items: items.map(uri => ({ item: { uri, name: uri } })) });
+  });
+  render(<SoundcheckProvider><Probe /><DryRunModal /><ActionHistoryDrawer /></SoundcheckProvider>);
+  await waitFor(() => expect(app.dataMode).toBe('live'));
+  await waitFor(() => expect(app.isSyncingLive).toBe(false));
+  await act(async () => { await app.loadPlaylistItems('own'); });
+  const edit = { ...plan(1, 'Deduplicate'), actionType: 'dedupe_playlist', targetName: 'Big playlist' };
+  act(() => app.requestMutation(edit, backend => backend.replacePlaylistItems('own', original.slice(1))));
+  expect.soft(screen.queryByText(/interrupted rewrite can leave the playlist shorter/i)).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByTestId('dry-run-confirm')); });
+  await waitFor(() => expect(app.toasts.at(-1)?.text).toMatch(message));
+  act(() => app.setHistoryOpen(true));
+  expect(screen.getByText('1 playlist edited')).toBeInTheDocument();
+  expect(screen.getByText(message)).toBeInTheDocument();
 });
 
 it('keeps the date each song was added when a local playlist is reordered', async () => {

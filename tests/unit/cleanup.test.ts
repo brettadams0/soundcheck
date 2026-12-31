@@ -161,3 +161,17 @@ it('stops a stale cleanup when a selected track was played after preview', async
   await expect(backend.verifyStaleRemoval([track.uri])).rejects.toThrow(/recently played/);
   expect(requests).toEqual(['GET']);
 });
+
+it('keeps a selected like when the latest play uses another Spotify ID', async () => {
+  const backend = new LiveSpotifyBackend('test', async input => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith('/tracks')) return Response.json({
+      items: [{ track: { uri: track.uri, name: track.name, artists: [{ name: track.artistNames[0] }] } }],
+    });
+    return Response.json({ items: [{ track: {
+      uri: 'spotify:track:another-edition', name: track.name, artists: [{ name: track.artistNames[0] }],
+    } }] });
+  });
+  await backend.getLikedTracks();
+  await expect(backend.verifyStaleRemoval([track.uri])).rejects.toThrow(/recently played/);
+});

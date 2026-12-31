@@ -72,6 +72,7 @@ describe('live edits that stop part way', () => {
       const journal = backend.beginChanges();
       await expect(backend[method](uris)).rejects.toThrow();
       backend.endChanges();
+      expect(journal.unconfirmedRemovedUris).toEqual(uris.slice(40, 80));
       expect(state.saved.size).toBe(10);
       await backend.undoChanges(journal);
       expect([...state.saved].sort()).toEqual([...uris].sort());

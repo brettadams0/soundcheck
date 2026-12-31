@@ -40,6 +40,21 @@ export function musicCoverage(streams: StreamEvent[]) {
 const songKey = (artist?: string, title?: string) =>
   artist && title ? `${artist.trim().toLowerCase()}|${title.trim().toLowerCase()}` : undefined;
 
+export function recentSongMatches(recent: LiveRecentPlay[]) {
+  const uris = new Set<string>();
+  const songs = new Set<string>();
+  for (const { track } of recent) {
+    if (!track) continue;
+    uris.add(track.uri);
+    const key = songKey(track.artistNames[0], track.name);
+    if (key) songs.add(key);
+  }
+  return (uri: string, track?: Track) => {
+    const key = songKey(track?.artistNames[0], track?.name);
+    return uris.has(uri) || (key !== undefined && songs.has(key));
+  };
+}
+
 /**
  * `streams` decides coverage. `otherPlays` (for example plays that have no Spotify ID) and `recent`
  * can protect a like but never make one look older.
@@ -67,17 +82,16 @@ export function findStaleLikedTracks(
   }
 
   // Spotify can log a play under another ID for the same song, so a recent play of the name counts too.
-  const recentlyPlayed = new Set<string | undefined>(
-    recent.flatMap(play => [play.track?.uri, songKey(play.track?.artistNames[0], play.track?.name)]),
-  );
+  const matchesRecent = recentSongMatches(recent);
+  const recentArchiveSongs = new Set<string | undefined>();
   for (const ev of [...streams, ...otherPlays]) {
     if (ev.contentType === 'music' && ev.msPlayed > 0 && Date.parse(ev.ts) >= inactiveCutoff) {
-      recentlyPlayed.add(songKey(ev.artistName, ev.trackName));
+      recentArchiveSongs.add(songKey(ev.artistName, ev.trackName));
     }
   }
-  recentlyPlayed.delete(undefined);
+  recentArchiveSongs.delete(undefined);
   return likedTracks
-    .filter(track => !recentlyPlayed.has(track.uri) && !recentlyPlayed.has(songKey(track.artistNames[0], track.name)))
+    .filter(track => !matchesRecent(track.uri, track) && !recentArchiveSongs.has(songKey(track.artistNames[0], track.name)))
     .map((track) => {
       const addedMs = track.addedAt ? new Date(track.addedAt).getTime() : anchorMs;
       const lp = lastPlayed.get(track.uri) ?? null;

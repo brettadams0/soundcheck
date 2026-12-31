@@ -1055,7 +1055,7 @@ export const WorkbenchPage: React.FC = () => {
                     <input type="checkbox" checked={includeEditions} onChange={e => setIncludeEditions(e.target.checked)} />
                     Include possible editions by title and artist ({matches.filter(m => m.layer === 'fuzzy').length})
                   </label>
-                {unsafeDedupe && <p>Spotify cannot restore local or unavailable items. Choose another playlist.</p>}
+                {unsafeDedupe && <p>Spotify cannot restore every item in this playlist. Choose another playlist.</p>}
                 {dedupeScope === 'playlist' && selectedPlaylist?.readOnly && (
                   <div className="callout callout-warn">
                     <p className="text-xs">

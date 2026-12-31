@@ -26,7 +26,7 @@ Guided mode explains each page and steps through changes. Power mode shows page 
 
 Inspect all pages of the preview before applying. Local edits stay in this browser. Action History keeps up to 25 recent records across sources. Undo the newest edit first. Live undo restores playlist order or saves removed items again. Spotify can assign new save dates and playlist entry metadata. Cover uploads have no undo. Reimporting a different archive starts a separate local history.
 
-Duplicate checks keep the first matching entry within one playlist. Identical Spotify IDs and matching recording codes count by default. Similar editions by title and artist are opt-in. Live order changes stop on unreadable entries, local files or a changed sequence. Soundcheck reads back the resulting order after live playlist edits and undo. Larger edits require several requests. Refresh and inspect Action History after an interruption.
+Duplicate checks keep the first matching entry within one playlist. Identical Spotify IDs and matching recording codes count by default. Similar editions by title and artist are opt-in. Live order changes stop on hidden or empty entries, local files or a changed sequence. Soundcheck reads back the resulting order after live playlist edits and undo. Larger edits require several requests, and an interrupted rewrite can leave the playlist shorter until you undo it. Refresh and inspect Action History after an interruption.
 
 ## Development
 

@@ -188,9 +188,11 @@ export interface LibrarySnapshot {
 
 export interface LiveUndo {
   removedUris: string[];
+  unconfirmedRemovedUris?: string[];
   created: string[];
   orders: {
     id: string;
+    name?: string;
     before: string[];
     after: string[];
     /** The list if a write whose reply never arrived did reach Spotify. */

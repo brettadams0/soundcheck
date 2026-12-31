@@ -7,6 +7,7 @@ import { useDialogFocus } from '../utils/useDialogFocus';
 const SAVED_DATE_ACTIONS = new Set([
   'dedupe_liked', 'prune_stale', 'prune_stale_likes', 'remove_albums', 'remove_skipped_likes', 'sweep_episodes', 'sweep_unavailable',
 ]);
+const REWRITE_ACTIONS = new Set(['dedupe_playlist', 'shuffle_playlist', 'sort_playlist']);
 
 export const DryRunModal: React.FC = () => {
   const { dataMode, pendingMutation, isMutating, confirmMutation, cancelMutation } = useSoundcheck();
@@ -22,6 +23,9 @@ export const DryRunModal: React.FC = () => {
   if (!pendingMutation) return null;
 
   const { plan } = pendingMutation;
+  const warnings = dataMode === 'live' && REWRITE_ACTIONS.has(plan.actionType)
+    ? [...plan.warnings, 'An interrupted rewrite can leave the playlist shorter until you undo it.']
+    : plan.warnings;
   const removes = plan.diffs.filter((d) => d.op === 'remove').length;
   const adds = plan.diffs.filter((d) => d.op === 'add').length;
   const moves = plan.diffs.filter((d) => d.op === 'move' || d.op === 'update').length;
@@ -65,11 +69,11 @@ export const DryRunModal: React.FC = () => {
             {moves > 0 && <span className="badge badge-brass">{moves} update/reorder</span>}
           </div>
 
-          {plan.warnings.length > 0 && (
+          {warnings.length > 0 && (
             <div className="callout callout-warn">
               <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
               <div className="stack-sm">
-                {plan.warnings.map((w, i) => (
+                {warnings.map((w, i) => (
                   <p key={i}>{w}</p>
                 ))}
               </div>

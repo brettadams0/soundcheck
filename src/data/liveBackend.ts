@@ -16,6 +16,7 @@ import type {
   UserProfile,
 } from '../types/domain';
 import { inferGenresFromMetadata } from '../utils/musicTaxonomy';
+import { recentSongMatches } from '../engines/managementEngine';
 import type { ISpotifyBackend, PlaybackState } from './backend';
 
 const API_BASE = 'https://api.spotify.com/v1';
@@ -170,12 +171,12 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     const before = cached.items.map(item => item.uri);
     const current = await this.readPlaylistItems(id);
     if (current.some(item => item.isLocal || item.track?.isAvailable === false)) {
-      throw new Error('This playlist includes local or unavailable files that Spotify cannot restore. Edit a clean copy instead.');
+      throw new Error('Spotify cannot restore every item in this playlist. Edit a clean copy instead.');
     }
     if (before.length !== current.length || current.some((item, i) => item.uri !== before[i])) {
       throw new Error('Playlist changed. Refresh and preview again.');
     }
-    return { id, before, after: [...before] };
+    return { id, name: cached.name, before, after: [...before] };
   }
 
   constructor(
@@ -422,9 +423,9 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
 
   // 2026 Unified Library DELETE /v1/me/library?uris= (chunked <= 40)
   async verifyStaleRemoval(uris: string[]) {
-    const removal = new Set(uris);
-    const recent = await this.getRecentlyPlayed();
-    if (recent.some(play => play.track && removal.has(play.track.uri))) {
+    const matchesRecent = recentSongMatches(await this.getRecentlyPlayed());
+    const liked = new Map(this.cachedSnapshot.likedTracks.map(track => [track.uri, track]));
+    if (uris.some(uri => matchesRecent(uri, liked.get(uri)))) {
       throw new Error('A selected song was recently played. Refresh your library and preview again.');
     }
   }
@@ -561,7 +562,7 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
       total ??= page.total;
       const rows = page.items;
       if (rows.some(row => !(row?.item ?? row?.track)?.uri)) {
-        throw new Error('Spotify hid unavailable playlist entries. Editing is disabled to protect the original order.');
+        throw new Error('Spotify returned hidden or empty playlist entries. Editing is disabled to protect the original order.');
       }
       const offset = collected.length;
       collected.push(...this.mapPlaylistEntries(rows).map((item, index) => ({ ...item, uid: 'live_' + item.uri + '_' + (offset + index) })));
@@ -626,13 +627,15 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
     }
     // Record the empty list before the follow-up reads so a partial action has a safe undo.
     this.journal?.created.push(id);
-    this.journal?.orders.push({ id, before: [], after: [] });
+    this.journal?.orders.push({ id, name: isPublic ? input.name : 'Soundcheck', before: [], after: [] });
     if (!isPublic) {
       if (created.public !== false || created.collaborative !== false) {
         throw new Error('Spotify did not confirm private creation. Undo the empty playlist before retrying.');
       }
       await this.verifyNewPrivatePlaylist(id);
       await this.updatePlaylistDetails(id, { name: input.name, description, isPublic: false });
+      const order = this.journal?.orders.find(entry => entry.id === id);
+      if (order) order.name = input.name;
       await this.verifyNewPrivatePlaylist(id);
     }
     return {
@@ -1126,7 +1129,10 @@ export class LiveSpotifyBackend implements ISpotifyBackend {
         await this.request('/me/library?uris=' + encodeURIComponent(batch.join(',')), { method: 'DELETE' });
       } catch (err) {
         // Undo saves these again, which is harmless if they were never removed.
-        if (!wasRejected(err)) this.journal?.removedUris.push(...batch);
+        if (!wasRejected(err) && this.journal) {
+          this.journal.removedUris.push(...batch);
+          (this.journal.unconfirmedRemovedUris ??= []).push(...batch);
+        }
         throw err;
       }
       this.journal?.removedUris.push(...batch);
